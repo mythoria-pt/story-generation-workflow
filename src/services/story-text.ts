@@ -120,14 +120,40 @@ export class StoryTextService {
       }
     }
   }
-  private async initialize(runId: string): Promise<{ state: State; path: string }> {
+  // The caller holds the per-run advisory lock. Publish the pointer only after
+  // uploading so recovery always sees a complete, encrypted checkpoint.
+  private async persistCheckpoint(runId: string, state: State) {
+    const path = `${state.storyId}/text/${runId}/${randomUUID()}.enc`;
+    await saveTextCheckpoint(path, runId, state);
+    const completed = state.completed.length === state.outline.chapters.length;
+    await this.runs.storeStepResult(runId, 'text_generation_state', {
+      status: completed ? 'completed' : 'running',
+      result: {
+        path,
+        mode: state.mode,
+        model: HYDROGEN_MODEL,
+        promptVersion: state.promptVersion,
+        ...(completed && {
+          originalMode: state.originalMode,
+          fallbackReason: state.fallbackReason ?? null,
+        }),
+      },
+    });
+  }
+  private async initialize(runId: string): Promise<State> {
     const run = await this.runs.getRun(runId);
     if (!run || run.status !== 'running')
       throw Object.assign(new Error('Active generation run required'), { status: 409 });
     const steps = await this.runs.getRunSteps(runId);
     const saved = steps.find((step) => step.stepName === 'text_generation_state');
-    const path = `${run.storyId}/text/${runId}/checkpoint.enc`;
-    if (saved) return { state: await loadTextCheckpoint<State>(path, runId), path };
+    if (saved) {
+      const prefix = `${run.storyId}/text/${runId}/`;
+      const path =
+        (saved.detailJson as { path?: unknown } | null)?.path ?? `${prefix}checkpoint.enc`;
+      if (typeof path !== 'string' || !path.startsWith(prefix))
+        throw new Error('Invalid story text checkpoint path');
+      return loadTextCheckpoint<State>(path, runId);
+    }
     const context = await this.stories.getStoryContext(run.storyId);
     if (!context) throw new Error('Story context unavailable');
     const outline = outlineSchema.parse(
@@ -217,16 +243,12 @@ export class StoryTextService {
       }
     }
     if (state.completed.length) state.mode = 'chapter_by_chapter';
-    await saveTextCheckpoint(path, runId, state);
-    await this.runs.storeStepResult(runId, 'text_generation_state', {
-      status: 'running',
-      result: { path, mode: state.mode, model: HYDROGEN_MODEL, promptVersion: state.promptVersion },
-    });
-    return { state, path };
+    await this.persistCheckpoint(runId, state);
+    return state;
   }
   async plan(runId: string) {
     return this.locked(runId, async () => {
-      const { state } = await this.initialize(runId);
+      const state = await this.initialize(runId);
       return {
         mode: state.mode,
         model: HYDROGEN_MODEL,
@@ -236,7 +258,7 @@ export class StoryTextService {
   }
   async advance(runId: string, chapterNumber: number) {
     return this.locked(runId, async (signal) => {
-      const { state, path } = await this.initialize(runId);
+      const state = await this.initialize(runId);
       logger.info('Advancing story text', {
         runId,
         storyId: state.storyId,
@@ -245,7 +267,7 @@ export class StoryTextService {
       });
       if (chapterNumber > state.outline.chapters.length)
         throw Object.assign(new Error('Chapter outside outline'), { status: 400 });
-      const save = () => saveTextCheckpoint(path, runId, state);
+      const save = () => this.persistCheckpoint(runId, state);
       const receipt = async () => {
         const steps = await this.runs.getRunSteps(runId);
         const detail = steps.find(
@@ -432,17 +454,6 @@ export class StoryTextService {
         state.completed.push(draft.chapterNumber);
         await save();
       }
-      if (state.completed.length === state.outline.chapters.length)
-        await this.runs.storeStepResult(runId, 'text_generation_state', {
-          status: 'completed',
-          result: {
-            path,
-            mode: state.mode,
-            originalMode: state.originalMode,
-            model: HYDROGEN_MODEL,
-            fallbackReason: state.fallbackReason ?? null,
-          },
-        });
       await new ProgressTrackerService().updateStoryProgress(runId);
       return receipt();
     });

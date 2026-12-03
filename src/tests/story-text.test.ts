@@ -68,6 +68,7 @@ jest.mock('@/ai/gateway-singleton.js', () => ({
 import { StoryTextService } from '../services/story-text.js';
 let steps: Array<{ stepName: string; status: string; detailJson: unknown }>;
 let state: any;
+let objects: Map<string, unknown>;
 const prose = '<p>A complete scene with an ending.</p>';
 const whole = JSON.stringify({
   chapters: [1, 2].map((chapterNumber) => ({ chapterNumber, htmlContent: prose })),
@@ -82,6 +83,7 @@ describe('durable Hydrogen story generation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     state = undefined;
+    objects = new Map();
     mockEnv.STORY_TEXT_GENERATION_MODE = 'hybrid';
     steps = [
       {
@@ -113,10 +115,15 @@ describe('durable Hydrogen story generation', () => {
       },
       characters: [],
     });
-    mockSave.mockImplementation(async (_path: string, _run: string, value: unknown) => {
+    mockSave.mockImplementation(async (path: string, _run: string, value: unknown) => {
+      if (objects.has(path)) throw new Error('Repeated checkpoint object name');
       state = globalThis.structuredClone(value);
+      objects.set(path, state);
     });
-    mockLoad.mockImplementation(async () => globalThis.structuredClone(state));
+    mockLoad.mockImplementation(async (path: string) => {
+      if (!objects.has(path)) throw new Error('Missing checkpoint object');
+      return globalThis.structuredClone(objects.get(path));
+    });
     mockQuery.mockResolvedValue({ rows: [{ locked: true }] });
     mockPrepare.mockImplementation(async (prompt: string, options: any) => ({
       model: 'gemini-4-hydrogen',
@@ -165,6 +172,56 @@ describe('durable Hydrogen story generation', () => {
     expect(mockSegment.mock.calls[1][1]).toBe('opaque');
     expect(mockUsage).toHaveBeenCalledTimes(2);
   });
+  it('resumes a legacy checkpoint and commits later saves to distinct objects', async () => {
+    await new StoryTextService().plan('run');
+    const legacy = 'story/text/run/checkpoint.enc';
+    const step = steps.find((entry) => entry.stepName === 'text_generation_state')!;
+    step.detailJson = { path: legacy };
+    objects.set(legacy, state);
+    await new StoryTextService().advance('run', 1);
+    expect(mockLoad).toHaveBeenCalledWith(legacy, 'run');
+    const latest = mockSave.mock.calls.at(-1)![0];
+    expect(latest).not.toBe(legacy);
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        stepName: 'text_generation_state',
+        status: 'completed',
+        detailJson: expect.objectContaining({ path: latest }),
+      }),
+    );
+    await new StoryTextService().advance('run', 2);
+    expect(mockLoad).toHaveBeenLastCalledWith(latest, 'run');
+    expect(mockSegment).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumes from the published checkpoint after a storage throttle', async () => {
+    await new StoryTextService().plan('run');
+    const originalPath = mockSave.mock.calls[0][0];
+    mockSave.mockRejectedValueOnce(Object.assign(new Error('Storage throttled'), { code: 429 }));
+    await expect(new StoryTextService().advance('run', 1)).rejects.toMatchObject({ code: 429 });
+    expect(mockSegment).not.toHaveBeenCalled();
+    expect(mockStore).toHaveBeenCalledTimes(1);
+    await expect(new StoryTextService().advance('run', 1)).resolves.toMatchObject({
+      status: 'completed',
+    });
+    expect(mockLoad).toHaveBeenLastCalledWith(originalPath, 'run');
+    expect(mockSegment).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the pending-request checkpoint if publishing the provider response fails', async () => {
+    const store = mockStore.getMockImplementation()!;
+    mockStore.mockImplementation(async (...args: unknown[]) => {
+      if (state.operation?.pendingUsage) throw new Error('Pointer update failed');
+      return store(...args);
+    });
+    await expect(new StoryTextService().advance('run', 1)).rejects.toThrow('Pointer update failed');
+    await expect(new StoryTextService().advance('run', 1)).rejects.toMatchObject({
+      code: 'PROVIDER_OUTCOME_UNKNOWN',
+    });
+    expect(mockSegment).toHaveBeenCalledTimes(1);
+    expect(mockSaveChapter).not.toHaveBeenCalled();
+  });
+
   it('falls back once and supplies only completed same-run chapters', async () => {
     mockSegment.mockResolvedValueOnce(segment('{"chapters":[]}')).mockResolvedValue(segment(prose));
     expect(await new StoryTextService().advance('run', 1)).toMatchObject({
@@ -178,16 +235,14 @@ describe('durable Hydrogen story generation', () => {
     expect(mockUsage).toHaveBeenCalledTimes(3);
   });
   it('recovers the same chapter ID across a core/workflow persistence failure', async () => {
-    mockStore
-      .mockImplementationOnce(async (_run: string, stepName: string, value: any) =>
-        steps.push({ stepName, status: value.status, detailJson: value.result }),
-      )
-      .mockRejectedValueOnce(new Error('DB unavailable'));
+    const store = mockStore.getMockImplementation()!;
+    mockStore.mockImplementation(async (...args: unknown[]) => {
+      if (args[1] === 'write_chapter_1') throw new Error('DB unavailable');
+      return store(...args);
+    });
     await expect(new StoryTextService().advance('run', 1)).rejects.toThrow('DB unavailable');
     const id = mockSaveChapter.mock.calls[0][1];
-    mockStore.mockImplementation(async (_run: string, stepName: string, value: any) =>
-      steps.push({ stepName, status: value.status, detailJson: value.result }),
-    );
+    mockStore.mockImplementation(store);
     await new StoryTextService().advance('run', 1);
     expect(mockSaveChapter.mock.calls[1][1]).toBe(id);
     expect(mockSegment).toHaveBeenCalledTimes(1);

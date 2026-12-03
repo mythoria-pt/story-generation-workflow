@@ -34,7 +34,7 @@ export async function saveTextCheckpoint(path: string, runId: string, value: unk
     path,
     encryptCheckpoint(value, runId),
     'application/octet-stream',
-    { cacheControl: 'no-store' },
+    { cacheControl: 'no-store', ifGenerationMatch: 0 },
   );
 }
 export async function loadTextCheckpoint<T>(path: string, runId: string): Promise<T> {
