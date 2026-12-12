@@ -70,29 +70,32 @@ describe('premium image adapter', () => {
     expect(reportUsage).toHaveBeenCalledTimes(1);
   });
 
-  it('still requests opaque full-color story artwork', async () => {
-    await generatePremiumImage(
-      scope,
-      config,
-      'front',
-      'A scene.',
-      config.squareSize,
-      [],
-      async () => {},
-    );
-    expect(edit).not.toHaveBeenCalled();
-    expect(OpenAI).toHaveBeenCalledWith(
-      expect.objectContaining({ maxRetries: 0, timeout: 240_000 }),
-    );
-    expect(generate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        model: config.model,
-        size: config.squareSize,
-        quality: config.quality,
-        background: 'opaque',
-      }),
-    );
-  });
+  it.each(['max', 'low'] as const)(
+    'requests opaque full-color story artwork at %s quality',
+    async (quality) => {
+      await generatePremiumImage(
+        scope,
+        { ...config, quality },
+        'front',
+        'A scene.',
+        config.squareSize,
+        [],
+        async () => {},
+      );
+      expect(edit).not.toHaveBeenCalled();
+      expect(OpenAI).toHaveBeenCalledWith(
+        expect.objectContaining({ maxRetries: 0, timeout: 240_000 }),
+      );
+      expect(generate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: config.model,
+          size: config.squareSize,
+          quality,
+          background: 'opaque',
+        }),
+      );
+    },
+  );
 
   it('bounds a spread image request without SDK retries', async () => {
     await generatePremiumImage(
@@ -108,6 +111,37 @@ describe('premium image adapter', () => {
       expect.objectContaining({ maxRetries: 0, timeout: 210_000 }),
     );
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the frozen illustration style on the initial image request and retries', async () => {
+    const illustrationStyle = 'Cartoonish 3D animation with smooth matte surfaces.';
+    const blocked = new OpenAI.APIError(
+      400,
+      { code: 'moderation_blocked' },
+      'Blocked by moderation',
+      new Headers(),
+    );
+    edit.mockRejectedValueOnce(blocked).mockRejectedValueOnce(blocked);
+
+    await generatePremiumImage(
+      { ...scope, illustrationStyle },
+      config,
+      'spread-1-lettering-right',
+      'Rui adjusts a wooden rabbit.',
+      config.squareSize,
+      [Buffer.from('reference')],
+      async () => {},
+    );
+
+    expect(edit).toHaveBeenCalledTimes(3);
+    for (const [request] of edit.mock.calls) {
+      expect(request).toEqual(
+        expect.objectContaining({ prompt: expect.stringContaining(illustrationStyle) }),
+      );
+      expect(request).toEqual(
+        expect.objectContaining({ prompt: expect.not.stringMatching(/hand-painted|painterly/u) }),
+      );
+    }
   });
 
   it.each(['spread-1-lettering-guide', 'spread-1-lettering-right', 'opener-lettering-left'])(

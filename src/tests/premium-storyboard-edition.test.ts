@@ -1,8 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
+import { PromptService } from '@/services/prompt.js';
 import {
   PREMIUM_EMBEDDED_LETTERING_EDITION,
   mixedGeneratedPremiumBoard,
+  narrativeText,
   premiumPageRenderMode,
+  typesetNarration,
 } from '@/services/premium-book-contract.js';
 import {
   buildPremiumStoryboardPrompt,
@@ -57,6 +60,17 @@ describe('mixed spread vocabulary', () => {
     expect(schema.safeParse({ ...pair, rightBrief: '' }).success).toBe(false);
     expect(schema.safeParse({ ...pair, rightDescription: '' }).success).toBe(false);
   });
+
+  it('keeps the 110-character illustrated limit and the separate 420-character prose limit', () => {
+    const illustrated = `${'Avó, '.repeat(21)}sim!?`;
+    const prose = `${'Avó, '.repeat(83)}sim!?`;
+    expect(illustrated).toHaveLength(110);
+    expect(narrativeText.safeParse(illustrated).success).toBe(true);
+    expect(narrativeText.safeParse(`${illustrated}!`).success).toBe(false);
+    expect(prose).toHaveLength(420);
+    expect(typesetNarration.safeParse(prose).success).toBe(true);
+    expect(typesetNarration.safeParse(`${prose}!`).success).toBe(false);
+  });
 });
 
 describe.each(['children_0-2', 'children_3-6'] as const)('new picture books for %s', (audience) => {
@@ -77,4 +91,22 @@ describe.each(['children_0-2', 'children_3-6'] as const)('new picture books for 
     });
     expect(buildPremiumStoryboardPrompt(book)).not.toContain(premiumPictureBookArtDirection);
   });
+});
+
+it('carries the frozen Pixar style into the visual guide and scene briefs', async () => {
+  const { style } = await PromptService.getImageStylePrompt('pixar_style');
+  const book = {
+    audience: 'children_3-6' as const,
+    opening: { locale: 'pt-PT', title: 'Bea e o Macaco no Nariz' },
+    direction: '{"graphicalStyle":"pixar_style"}',
+    characters: 'Rui',
+    editionLayout: PREMIUM_EMBEDDED_LETTERING_EDITION,
+  };
+  const prompt = buildPremiumStoryboardPrompt({ ...book, illustrationStyle: style });
+
+  expect(style).toContain('cartoonish');
+  expect(prompt).toContain(
+    `Carry this illustration style through the visual guide and scene briefs: ${style}`,
+  );
+  expect(buildPremiumStoryboardPrompt(book)).not.toContain('sculpted locks of hair');
 });

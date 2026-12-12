@@ -15,6 +15,7 @@ import {
   PREMIUM_EMBEDDED_LETTERING_EDITION,
   PREMIUM_PAGE_COUNT,
   PREMIUM_TEXT_BOX,
+  premiumSceneIds,
   premiumManifest,
   premiumRevisionPrefix,
 } from '@/services/premium-book-contract.js';
@@ -23,6 +24,7 @@ import {
   claimPremiumResume,
   cleanPremiumTerminalDrafts,
   correctPremiumSpread,
+  editPremiumPageText,
   identifyPremiumRun,
   markPremiumTerminalFailure,
   PREMIUM_LAST_STAGE,
@@ -32,6 +34,7 @@ import {
 import { premiumInvitationPage } from '@/services/premium-book-invitation.js';
 import { premiumLetteredManifestFixture, premiumManifestFixture } from './fixtures/premium-book.js';
 import { fixtureBucket } from './fixtures/premium-storage.js';
+import { premiumOpeningPages } from '@/services/premium-book-opening.js';
 
 jest.mock('@/db/connection.js', () => ({ getDatabase: jest.fn() }));
 jest.mock('@/services/runs.js', () => ({ RunsService: jest.fn() }));
@@ -130,6 +133,128 @@ beforeEach(async () => {
     .mockImplementation(async (html) => Array.from(html.matchAll(/<section\b/g), () => capture));
 });
 
+describe('manual premium text edits', () => {
+  async function publishedEdition(book = premiumManifestFixture()) {
+    const { story, storyWrites } = setup();
+    const { bucket, objects } = fixtureBucket();
+    const prefix = premiumRevisionPrefix(storyId, runId);
+    const asset = await premiumStorage.savePremiumObject(
+      bucket,
+      `${prefix}/manifest.json`,
+      Buffer.from(JSON.stringify(book)),
+      'application/json',
+    );
+    story.status = 'published';
+    Object.assign(story.features, {
+      premiumBook: { ...queued, state: 'published', manifest: asset },
+      anotherFeature: true,
+    });
+    const getBucket = jest.spyOn(premiumStorage, 'getPremiumBucket').mockResolvedValue(bucket);
+    const fit = jest.spyOn(premiumPrint, 'premiumManualTextFits').mockResolvedValue(true);
+    const input = { ownerId, expectedRevision: runId, correctionId: randomUUID() };
+    const newManifest = `${premiumRevisionPrefix(storyId, input.correctionId)}/manifest.json`;
+    return { story, storyWrites, bucket, asset, objects, getBucket, fit, input, newManifest };
+  }
+
+  it.each([
+    [3, 'dedication', '', 'dedicationMessage', null],
+    [4, 'synopsis', 'O barco chegou ao mar.', 'synopsis', 'O barco chegou ao mar.'],
+  ] as const)(
+    'validates, renders and publishes the page %s %s body without changing the book art',
+    async (pageNumber, field, text, storyField, storyValue) => {
+      const book = premiumManifestFixture(true, 'Para a família.');
+      const { story, storyWrites, objects, getBucket, fit, input, asset, newManifest } =
+        await publishedEdition(book);
+      const edit = { ...input, pageNumber, text };
+      try {
+        await expect(editPremiumPageText(storyId, edit)).resolves.toEqual({
+          revision: input.correctionId,
+        });
+        const saved = premiumManifest.parse(JSON.parse(objects.get(newManifest)!.bytes.toString()));
+        expect(saved.previousRevision).toBe(runId);
+        expect(saved.opening).toEqual({ ...book.opening, [field]: text });
+        expect(saved.pages[pageNumber - 1]).toMatchObject({
+          text: premiumOpeningPages(saved.opening)[pageNumber - 1].text,
+          reading: { key: expect.stringContaining(input.correctionId) },
+        });
+        expect(saved.pages.filter((page) => page.number !== pageNumber)).toEqual(
+          book.pages.filter((page) => page.number !== pageNumber),
+        );
+        expect(saved.covers).toEqual(book.covers);
+        expect(saved.spreads).toEqual(book.spreads);
+        expect(JSON.parse(objects.get(asset.key)!.bytes.toString())).toEqual(book);
+        expect(storyWrites).toHaveLength(1);
+        expect(storyWrites[0]).toMatchObject({
+          [storyField]: storyValue,
+          features: {
+            anotherFeature: true,
+            premiumBook: { revision: input.correctionId, manifest: { key: newManifest } },
+          },
+        });
+
+        Object.assign(story, { features: storyWrites[0].features });
+        await expect(editPremiumPageText(storyId, edit)).resolves.toEqual({
+          revision: input.correctionId,
+        });
+        await expect(
+          editPremiumPageText(storyId, { ...edit, text: 'Alterado' }),
+        ).rejects.toMatchObject({
+          code: 'premium_correction_conflict',
+        });
+        expect(storyWrites).toHaveLength(1);
+        expect(fit).toHaveBeenCalledTimes(1);
+      } finally {
+        getBucket.mockRestore();
+        fit.mockRestore();
+      }
+    },
+  );
+
+  it('keeps embedded lettering and frozen publication pages ineligible', async () => {
+    const { fit, getBucket, input, storyWrites } = await publishedEdition(
+      premiumLetteredManifestFixture(),
+    );
+    try {
+      for (const pageNumber of [1, 2, 5, 6, 32, 33]) {
+        await expect(
+          editPremiumPageText(storyId, { ...input, pageNumber, text: 'Nova frase.' }),
+        ).rejects.toMatchObject({ status: 422, code: 'text_not_editable' });
+      }
+      expect(storyWrites).toHaveLength(0);
+      expect(fit).not.toHaveBeenCalled();
+    } finally {
+      getBucket.mockRestore();
+      fit.mockRestore();
+    }
+  });
+
+  it('validates legacy overlay fit before publishing and reuses its existing image objects', async () => {
+    const book = premiumManifestFixture();
+    const { fit, getBucket, input, objects, newManifest, storyWrites } =
+      await publishedEdition(book);
+    try {
+      const edit = { ...input, pageNumber: 5, text: 'A Inês viu o mar.' };
+      fit.mockResolvedValueOnce(false);
+      await expect(editPremiumPageText(storyId, edit)).rejects.toMatchObject({
+        status: 422,
+        code: 'text_does_not_fit',
+      });
+      expect(objects.has(newManifest)).toBe(false);
+      expect(storyWrites).toHaveLength(0);
+
+      await expect(editPremiumPageText(storyId, edit)).resolves.toEqual({
+        revision: input.correctionId,
+      });
+      const saved = premiumManifest.parse(JSON.parse(objects.get(newManifest)!.bytes.toString()));
+      expect(saved.pages[4]).toEqual({ ...book.pages[4], text: edit.text });
+      expect(objects.size).toBe(2);
+    } finally {
+      getBucket.mockRestore();
+      fit.mockRestore();
+    }
+  });
+});
+
 describe('premium accepted run and recovery', () => {
   it('locks story then accepted request before the first premium provider stage', async () => {
     const { events } = setup();
@@ -168,13 +293,16 @@ describe('premium accepted run and recovery', () => {
       targetAudience: 'children_0-2',
       dedicationMessage: 'Für alle kleinen Ballfänger.',
       plotDescription: 'Lina rollt ihren Ball durch den Garten.',
+      synopsis: 'A red truck is mentioned only in the author’s source material.',
+      graphicalStyle: 'watercolor',
       createdAt: new Date('2026-11-24T11:00:00Z'),
     });
     cast.push({ character: { authorId: ownerId, name: 'Lina', type: 'human' }, role: 'main' });
     const action = 'Lina kneels in the garden with the red ball beside her.';
     const board = {
       synopsis: 'Lina und ihr Ball entdecken den Garten.',
-      visualGuide: 'Large painted shapes with warm ochre and bright red.',
+      visualGuide:
+        'Lina has a brown bob. Large painted shapes in warm ochre. A red truck is parked in the garden.',
       front: action,
       back: action,
       opener: { text: 'Da ist der Ball!', action },
@@ -185,21 +313,30 @@ describe('premium accepted run and recovery', () => {
       spreads: Array.from({ length: 13 }, (_, index) => ({
         composition:
           index === 1
-            ? 'illustration_facing_text'
+            ? ('illustration_facing_text' as const)
             : index === 2
-              ? 'paired_illustrations'
-              : 'panorama',
+              ? ('paired_illustrations' as const)
+              : ('panorama' as const),
         rationale: 'Follow where the ball goes.',
         leftBrief: index === 1 || index === 2 ? 'The red ball rolls over the grass.' : '',
         rightBrief: index === 2 ? 'Lina catches the red ball.' : '',
         rightDescription: '',
-        textLayout: index % 2 ? 'right_only' : 'both_pages',
+        textLayout: index % 2 ? ('right_only' as const) : ('both_pages' as const),
         leftText: index % 2 ? '' : 'Der Ball rollt.',
         rightText: 'Lina lacht.',
         leftDescription: index % 2 ? 'Der rote Ball liegt im Gras.' : '',
         action,
       })),
     };
+    const sceneDirections = premiumSceneIds(board).map((id) => ({
+      id,
+      visibleCast: ['Lina'],
+      actor: 'Lina',
+      action: id === 'spread-3-right' ? 'catches' : 'watches',
+      target: 'the red ball',
+      props: ['one red ball'],
+      framing: 'Keep her face and the ball inside trim.',
+    }));
     const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
       .png()
       .toBuffer();
@@ -227,10 +364,30 @@ describe('premium accepted run and recovery', () => {
     const text = jest
       .spyOn(premiumAi, 'generatePremiumText')
       .mockImplementation(async (_scope, _config, phase, _prompt, schema) => {
-        expect(phase).toBe('storyboard-mixed-layout');
-        return schema.parse(board);
+        if (phase === 'storyboard-visual-guide') {
+          expect(_prompt).toContain('red truck');
+          return schema.parse({
+            visualGuide:
+              'Lina has a brown bob. Large painted shapes with warm ochre and bright red.',
+          });
+        }
+        expect(phase).toBe('storyboard-directed');
+        expect(() =>
+          schema.parse({ ...board, sceneDirections: sceneDirections.slice(1) }),
+        ).toThrow();
+        expect(() =>
+          schema.parse({
+            ...board,
+            sceneDirections: [
+              { ...sceneDirections[0], actor: 'Guest' },
+              ...sceneDirections.slice(1),
+            ],
+          }),
+        ).toThrow();
+        return schema.parse({ ...board, sceneDirections });
       });
     const images = jest.spyOn(premiumAi, 'generatePremiumImage').mockResolvedValue(png);
+    const coverReview = jest.spyOn(premiumAi, 'reviewPremiumDesignCover').mockResolvedValue();
     const unletteredReview = jest
       .spyOn(premiumAi, 'reviewPremiumImage')
       .mockResolvedValue(undefined);
@@ -251,6 +408,7 @@ describe('premium accepted run and recovery', () => {
     jest.spyOn(premiumArtwork, 'createPremiumNativeSpreadGuides').mockResolvedValue([jpg, jpg]);
     jest.spyOn(premiumArtwork, 'createPremiumBlankTile').mockResolvedValue(png);
     jest.spyOn(premiumArtwork, 'readPremiumNativeTileTrim').mockResolvedValue(png);
+    jest.spyOn(premiumArtwork, 'readPremiumPrintPageTrim').mockResolvedValue(png);
     jest.spyOn(premiumArtwork, 'exportIndependentPremiumSpread').mockResolvedValue(artwork(true));
     const fit = jest.spyOn(premiumPrint, 'validatePremiumTypesetPages').mockResolvedValue([]);
     const spreads = jest
@@ -262,8 +420,8 @@ describe('premium accepted run and recovery', () => {
       const spreadPhases = board.spreads.map((_, index) => `spread-${index + 1}`);
       const phases = [
         'storyboard',
-        'references',
         'front',
+        'references',
         'back',
         'opener',
         ...spreadPhases,
@@ -296,12 +454,26 @@ describe('premium accepted run and recovery', () => {
       );
       expect(text.mock.calls[0]?.[3]).toContain('For ages 0–2');
       expect(text.mock.calls[0]?.[3]).toContain('de-DE');
-      expect(images.mock.calls.find((call) => call[2] === 'references')?.[3]).toContain('Lina');
-      expect(unletteredReview.mock.calls.map((call) => call[2])).toEqual([
-        'references',
+      expect(text.mock.calls[0]?.[3]).toContain('red truck');
+      expect(images.mock.calls.slice(0, 3).map((call) => call[2])).toEqual([
         'front',
+        'references',
         'back',
       ]);
+      expect(images.mock.calls[0]?.[3]).toContain('<title>\nLina und der rote Ball\n</title>');
+      expect(images.mock.calls[0]?.[3]).toContain('Visible cast (complete list): Lina.');
+      expect(images.mock.calls[0]?.[5]).toEqual([]);
+      expect(images.mock.calls[2]?.[3]).toContain('Keep the artwork entirely wordless');
+      expect(images.mock.calls[2]?.[3]).not.toContain('Lina und der rote Ball');
+      expect(
+        images.mock.calls.find((call) => call[2] === 'spread-3-lettering-right')?.[3],
+      ).toContain('Actor: Lina. Action: catches. Target: the red ball.');
+      expect(images.mock.calls.every((call) => !call[3].includes('red truck'))).toBe(true);
+      expect(images.mock.calls.find((call) => call[2] === 'references')?.[3]).toContain('Lina');
+      expect(unletteredReview.mock.calls.map((call) => call[2])).toEqual(['references']);
+      expect(unletteredReview.mock.calls[0]?.[6]).toContain('single neutral cast lineup');
+      expect(unletteredReview.mock.calls[0]?.[6]).toContain('panels or montage');
+      expect(coverReview.mock.calls.map((call) => call[2])).toEqual(['front', 'back']);
       const panoramicPhases = spreadPhases.filter(
         (phase) => !['spread-2', 'spread-3'].includes(phase),
       );
@@ -327,6 +499,10 @@ describe('premium accepted run and recovery', () => {
         images.mock.calls.filter((call) => call[4] === premiumArtwork.PREMIUM_NATIVE_PAGE_SIZE),
       ).toHaveLength(29);
       expect(manifest.editionLayout).toBe(PREMIUM_EMBEDDED_LETTERING_EDITION);
+      expect(manifest.generationDesignVersion).toBe(1);
+      expect(manifest.artDirectionVersion).toBe(1);
+      expect(manifest.coverBrandLogo).toBe('watercolor.jpg');
+      expect(manifest.visualGuide).not.toContain('red truck');
       expect(manifest.format.pageCount).toBe(33);
       expect([...objects.keys()].filter((key) => key.endsWith('.pdf'))).toEqual([]);
       expect(manifest.pages.every((page) => page.reading)).toBe(true);
@@ -367,6 +543,69 @@ describe('premium accepted run and recovery', () => {
         text: board.spreads[1]?.rightText,
       });
       expect(manifest.pages[32]).toMatchObject(premiumInvitationPage('de-DE'));
+
+      const publication = [...storyWrites].reverse().find(({ features }) => features);
+      Object.assign(story, { status: 'published', features: publication?.features });
+      const edit = {
+        ownerId,
+        expectedRevision: revision,
+        correctionId: randomUUID(),
+        pageNumber: 9,
+        text: 'Lina hält den Ball.\r\n\r\nDann wirft sie ihn.',
+      };
+      const fitEditedPage = jest
+        .spyOn(PrintService.prototype, 'findTextOverflow')
+        .mockResolvedValue([]);
+      images.mockClear();
+      await expect(editPremiumPageText(storyId, edit)).resolves.toEqual({
+        revision: edit.correctionId,
+      });
+      const editedPath = `${premiumRevisionPrefix(storyId, edit.correctionId)}/manifest.json`;
+      const edited = premiumManifest.parse(JSON.parse(objects.get(editedPath)!.bytes.toString()));
+      const editedWords = 'Lina hält den Ball.\n\nDann wirft sie ihn.';
+      expect(fitEditedPage).toHaveBeenCalledWith(expect.stringContaining(editedWords));
+      expect(edited.pages[8]).toMatchObject({ text: editedWords, renderMode: 'typeset' });
+      expect(edited.pages[8]?.reading?.key).toContain(edit.correctionId);
+      expect(edited.pages[7]).toEqual(manifest.pages[7]);
+      expect(edited.spreads).toEqual(manifest.spreads);
+      expect(images).not.toHaveBeenCalled();
+
+      const generationConfig = manifest.config;
+      const cases = [
+        { spreadId: 'front', phases: ['front'] },
+        { spreadId: 'back', phases: ['back'] },
+        {
+          spreadId: 'spread-1',
+          phases: [
+            'spread-1-lettering-guide',
+            'spread-1-lettering-left',
+            'spread-1-lettering-right',
+          ],
+        },
+        { spreadId: 'spread-3', targetSide: 'left', phases: ['spread-3-lettering-left'] },
+        { spreadId: 'spread-3', targetSide: 'right', phases: ['spread-3-lettering-right'] },
+      ] as const;
+      jest.spyOn(premiumArtwork, 'restoreIndependentPremiumTile').mockResolvedValue(png);
+      for (const { phases, ...target } of cases) {
+        images.mockClear();
+        const correctionId = randomUUID();
+        const correction = await correctPremiumSpread(
+          storyId,
+          {
+            ...target,
+            expectedRevision: revision,
+            correctionId,
+            artworkInstructions: 'Brighten the scene.',
+          },
+          true,
+        );
+        expect(correction.revision).toBe(correctionId);
+        expect(images.mock.calls.map(([, , phase]) => phase).sort()).toEqual([...phases].sort());
+        for (const [, config, , , , references] of images.mock.calls) {
+          expect(config).toEqual(generationConfig);
+          expect(references.length).toBeGreaterThan(0);
+        }
+      }
     } finally {
       jest.restoreAllMocks();
     }

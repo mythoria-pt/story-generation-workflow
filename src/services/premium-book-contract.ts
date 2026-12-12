@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SUPPORTED_LOCALES } from '@/config/locales.js';
 import { premiumOpeningColors, premiumOpeningMotifs } from './premium-opening-design.js';
+import { premiumCoverLogo } from './premium-cover-brand.js';
 import {
   premiumInvitationHref,
   PREMIUM_INVITATION_PAGE_NUMBER,
@@ -11,12 +12,23 @@ export const LEGACY_PREMIUM_PAGE_COUNT = 32;
 export const PREMIUM_PAGE_COUNT = PREMIUM_INVITATION_PAGE_NUMBER;
 export const PREMIUM_SPREAD_COUNT = 13;
 export const PREMIUM_EMBEDDED_LETTERING_EDITION = 'embedded-lettering-v2';
+export const PREMIUM_GENERATION_DESIGN_VERSION = 1;
+export const PREMIUM_ART_DIRECTION_VERSION = 1;
+export const PREMIUM_CASEWRAP_COMPOSITION_VERSION = 1;
 export const PREMIUM_PRINT_PPI = 304;
 export const PREMIUM_TEXT_BOX = { x: 0.1, y: 0.09, width: 0.8, height: 0.2 };
 export const PREMIUM_FORMAT = {
   trimPoints: 612,
   bleedPoints: 9,
   pageCount: PREMIUM_PAGE_COUNT,
+} as const;
+export const premiumCasewrapComposition = {
+  safeInset: 0.14,
+  titleCentreTolerance: 0.05,
+  titleBottom: 0.4,
+  badge: { inset: 84, width: 220, height: 92 },
+  // Fractions of visible trim measured from the upper left, including a buffer around the badge.
+  badgeReserve: { left: 0.11, top: 0.69, right: 0.52, bottom: 0.89 },
 } as const;
 export const premiumPageCount = z.union([
   z.literal(LEGACY_PREMIUM_PAGE_COUNT),
@@ -106,10 +118,11 @@ export function premiumSpecificationText(specification: z.infer<typeof premiumSp
   ].join('\n');
 }
 
+export const PREMIUM_LETTERED_CHARACTER_LIMIT = 110;
 export const narrativeText = z
   .string()
   .min(1)
-  .max(110)
+  .max(PREMIUM_LETTERED_CHARACTER_LIMIT)
   .refine(
     (value) =>
       !/[<>]/u.test(value) &&
@@ -117,6 +130,7 @@ export const narrativeText = z
       [...value].every((character) => character.charCodeAt(0) >= 32),
   )
   .refine((value) => value.split(/\s+/u).every((word) => word.length <= 32));
+
 const panoramaTextLayout = z.enum(['both_pages', 'right_only']);
 export const premiumTextLayout = z.enum(['both_pages', 'right_only', 'left_only', 'wordless']);
 export const premiumComposition = z.enum([
@@ -254,6 +268,24 @@ const savedSpread = mixedBoardSpread
       : boardSpread.refine(validLeftNarration).safeParse(spread).success,
   );
 
+const premiumSceneDirection = z
+  .object({
+    id: z.string().regex(/^(?:front|back|opener|ending|spread-(?:[1-9]|1[0-3])(?:-left|-right)?)$/),
+    visibleCast: z.array(z.string().trim().min(1).max(80)).max(24),
+    actor: z.string().trim().max(80),
+    action: z.string().trim().min(1).max(220),
+    target: z.string().trim().max(160),
+    props: z.array(z.string().trim().min(1).max(140)).max(12),
+    framing: z.string().trim().min(1).max(240),
+  })
+  .refine(
+    ({ visibleCast, actor }) =>
+      new Set(visibleCast).size === visibleCast.length && (!actor || visibleCast.includes(actor)),
+    'The actor must belong to the local visible cast',
+  );
+export type PremiumSceneDirection = z.infer<typeof premiumSceneDirection>;
+const premiumSceneDirections = z.array(premiumSceneDirection).min(17).max(30);
+
 export const premiumBoard = z.object({
   openingDesign: premiumOpeningDesign.optional(),
   motifBrief: premiumMotifBrief.optional(),
@@ -265,10 +297,11 @@ export const premiumBoard = z.object({
   opener: z.object({ text: narrativeText, action: z.string().min(1).max(900) }),
   spreads: z.array(savedSpread).length(PREMIUM_SPREAD_COUNT),
   ending: z.object({ text: narrativeText, action: z.string().min(1).max(900) }),
+  sceneDirections: premiumSceneDirections.optional(),
 });
 // Provider structured output requires every key. An empty description means a narrated left page.
 export const historicalGeneratedPremiumBoard = premiumBoard
-  .omit({ motifBrief: true, motifSpread: true })
+  .omit({ motifBrief: true, motifSpread: true, sceneDirections: true })
   .extend({
     openingDesign: premiumOpeningDesign,
     spreads: z
@@ -291,7 +324,33 @@ export const generatedPremiumBoard = historicalGeneratedPremiumBoard.extend({
 export const mixedGeneratedPremiumBoard = generatedPremiumBoard.extend({
   spreads: z.array(mixedSpread).length(PREMIUM_SPREAD_COUNT),
 });
+
 export type PremiumBoard = z.infer<typeof premiumBoard>;
+
+export function premiumSceneIds(board: Pick<PremiumBoard, 'spreads'>): string[] {
+  return [
+    'front',
+    'back',
+    'opener',
+    ...board.spreads.flatMap((spread, index) => {
+      const id = `spread-${index + 1}`;
+      const { composition } = spread;
+      if (!composition || composition === 'panorama') return [id];
+      return (['left', 'right'] as const)
+        .filter((side) => premiumPageRenderMode(composition, spread.textLayout, side) !== 'typeset')
+        .map((side) => `${id}-${side}`);
+    }),
+    'ending',
+  ];
+}
+
+export const directedGeneratedPremiumBoard = mixedGeneratedPremiumBoard
+  .extend({ sceneDirections: premiumSceneDirections })
+  .refine(({ spreads, sceneDirections }) => {
+    const expected = premiumSceneIds({ spreads });
+    const actual = new Set(sceneDirections.map(({ id }) => id));
+    return sceneDirections.length === expected.length && expected.every((id) => actual.has(id));
+  }, 'Scene direction must cover each illustrated composition exactly once');
 
 const rect = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
 export const premiumTextBox = rect.refine(
@@ -377,6 +436,10 @@ export const premiumManifestBeforePreviews = z
     previousRevision: z.uuid().optional(),
     editionLayout: z.literal(PREMIUM_EMBEDDED_LETTERING_EDITION).optional(),
     spreadLayoutVersion: z.literal(1).optional(),
+    generationDesignVersion: z.literal(PREMIUM_GENERATION_DESIGN_VERSION).optional(),
+    artDirectionVersion: z.literal(PREMIUM_ART_DIRECTION_VERSION).optional(),
+    casewrapCompositionVersion: z.literal(PREMIUM_CASEWRAP_COMPOSITION_VERSION).optional(),
+    coverBrandLogo: premiumCoverLogo.optional(),
     audience: premiumAudience.optional(),
     format: z.object({
       trimPoints: z.literal(612),
@@ -403,6 +466,21 @@ export const premiumManifestBeforePreviews = z
   })
   .superRefine((value, ctx) => {
     const embeddedLettering = value.editionLayout === PREMIUM_EMBEDDED_LETTERING_EDITION;
+    if (
+      Boolean(value.generationDesignVersion) !== Boolean(value.coverBrandLogo) ||
+      (value.artDirectionVersion && !value.generationDesignVersion) ||
+      (value.casewrapCompositionVersion && !value.artDirectionVersion) ||
+      (value.generationDesignVersion &&
+        (!embeddedLettering ||
+          !value.spreadLayoutVersion ||
+          value.specification?.promotion !== 'mythoria.pt'))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['generationDesignVersion'],
+        message: 'Invalid front and back cover treatment',
+      });
+    }
     if (
       embeddedLettering &&
       (!value.specification ||
