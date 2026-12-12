@@ -15,6 +15,7 @@ import {
 import {
   PREMIUM_EMBEDDED_LETTERING_EDITION,
   premiumAsset,
+  premiumCasewrapComposition,
   premiumManifest,
   type PremiumManifest as PremiumPrintManifest,
   type PremiumAsset as Ref,
@@ -180,6 +181,10 @@ async function squareLayout(
     return url;
   }
   const coverLogo = brandedCover ? (book.coverBrandLogo ?? premiumCoverFallbackLogo) : undefined;
+  const badgeLayout = premiumCasewrapComposition.badge;
+  const badgeOffset = book.casewrapCompositionVersion
+    ? book.format.trimPoints / 2 - badgeLayout.inset
+    : 251;
   const panel = (side: 'front' | 'back') => {
     const image = artUrl(book.covers[side]);
     if (brandedCover) {
@@ -249,7 +254,7 @@ async function squareLayout(
     '.opening-motif.bespoke{height:80pt}.invitation{display:grid;place-items:center;background:#fefbf6;text-align:center}.invitation-copy{width:450pt;max-height:490pt;color:#243735}.invitation .brand{width:168pt;height:auto}.invitation h1{margin:20pt 0 8pt;font-size:27pt;line-height:1.2}.invitation p{margin:0;font-size:18pt;line-height:1.35}.invitation .invitation-label{margin:22pt 0 7pt;font-weight:bold}.invite-qr{display:block;width:72pt;height:72pt;margin:auto}.invitation .address{font-size:13pt;margin-top:4pt}' +
     `.panel{position:absolute;width:${panelPts.width}pt;height:${panelPts.height}pt;overflow:hidden}.panel>img{width:100%;height:100%}.back{left:0}.front{right:0}.cover-copy{top:100pt;left:96pt;right:96pt;max-height:465pt;font-size:18pt}.front .cover-copy{font-size:36pt;text-align:center}` +
     (brandedCover
-      ? '.cover-badge{position:absolute;left:calc(50% - 251pt);bottom:calc(50% - 251pt);width:220pt;height:92pt;padding:14pt;display:grid;grid-template-columns:minmax(0,1fr) 62pt;gap:12pt;align-items:center;background:#f5e6d3}.cover-badge img{width:100%;height:64pt;object-fit:contain}'
+      ? `.cover-badge{position:absolute;left:calc(50% - ${badgeOffset}pt);bottom:calc(50% - ${badgeOffset}pt);width:${badgeLayout.width}pt;height:${badgeLayout.height}pt;padding:14pt;display:grid;grid-template-columns:minmax(0,1fr) 62pt;gap:12pt;align-items:center;background:#f5e6d3}.cover-badge img{width:100%;height:64pt;object-fit:contain}`
       : '') +
     (showClassicSpecification ? premiumSpecificationStyles : '') +
     typesetStyles;

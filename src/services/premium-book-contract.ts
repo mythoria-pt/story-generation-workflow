@@ -14,12 +14,21 @@ export const PREMIUM_SPREAD_COUNT = 13;
 export const PREMIUM_EMBEDDED_LETTERING_EDITION = 'embedded-lettering-v2';
 export const PREMIUM_GENERATION_DESIGN_VERSION = 1;
 export const PREMIUM_ART_DIRECTION_VERSION = 1;
+export const PREMIUM_CASEWRAP_COMPOSITION_VERSION = 1;
 export const PREMIUM_PRINT_PPI = 304;
 export const PREMIUM_TEXT_BOX = { x: 0.1, y: 0.09, width: 0.8, height: 0.2 };
 export const PREMIUM_FORMAT = {
   trimPoints: 612,
   bleedPoints: 9,
   pageCount: PREMIUM_PAGE_COUNT,
+} as const;
+export const premiumCasewrapComposition = {
+  safeInset: 0.14,
+  titleCentreTolerance: 0.05,
+  titleBottom: 0.4,
+  badge: { inset: 84, width: 220, height: 92 },
+  // Fractions of visible trim measured from the upper left, including a buffer around the badge.
+  badgeReserve: { left: 0.11, top: 0.69, right: 0.52, bottom: 0.89 },
 } as const;
 export const premiumPageCount = z.union([
   z.literal(LEGACY_PREMIUM_PAGE_COUNT),
@@ -446,6 +455,7 @@ export const premiumManifestBeforePreviews = z
     spreadLayoutVersion: z.literal(1).optional(),
     generationDesignVersion: z.literal(PREMIUM_GENERATION_DESIGN_VERSION).optional(),
     artDirectionVersion: z.literal(PREMIUM_ART_DIRECTION_VERSION).optional(),
+    casewrapCompositionVersion: z.literal(PREMIUM_CASEWRAP_COMPOSITION_VERSION).optional(),
     coverBrandLogo: premiumCoverLogo.optional(),
     audience: premiumAudience.optional(),
     format: z.object({
@@ -492,6 +502,21 @@ export const premiumManifestBeforePreviews = z
     if (
       Boolean(value.generationDesignVersion) !== Boolean(value.coverBrandLogo) ||
       (value.artDirectionVersion && !value.generationDesignVersion) ||
+      (value.generationDesignVersion &&
+        (!embeddedLettering ||
+          !value.spreadLayoutVersion ||
+          value.specification?.promotion !== 'mythoria.pt'))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['generationDesignVersion'],
+        message: 'Invalid front and back cover treatment',
+      });
+    }
+    if (
+      Boolean(value.generationDesignVersion) !== Boolean(value.coverBrandLogo) ||
+      (value.artDirectionVersion && !value.generationDesignVersion) ||
+      (value.casewrapCompositionVersion && !value.artDirectionVersion) ||
       (value.generationDesignVersion &&
         (!embeddedLettering ||
           !value.spreadLayoutVersion ||

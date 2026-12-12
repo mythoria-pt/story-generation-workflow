@@ -113,6 +113,37 @@ describe('premium image adapter', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
+  it('retains the frozen illustration style on the initial image request and retries', async () => {
+    const illustrationStyle = 'Cartoonish 3D animation with smooth matte surfaces.';
+    const blocked = new OpenAI.APIError(
+      400,
+      { code: 'moderation_blocked' },
+      'Blocked by moderation',
+      new Headers(),
+    );
+    edit.mockRejectedValueOnce(blocked).mockRejectedValueOnce(blocked);
+
+    await generatePremiumImage(
+      { ...scope, illustrationStyle },
+      config,
+      'spread-1-lettering-right',
+      'Rui adjusts a wooden rabbit.',
+      config.squareSize,
+      [Buffer.from('reference')],
+      async () => {},
+    );
+
+    expect(edit).toHaveBeenCalledTimes(3);
+    for (const [request] of edit.mock.calls) {
+      expect(request).toEqual(
+        expect.objectContaining({ prompt: expect.stringContaining(illustrationStyle) }),
+      );
+      expect(request).toEqual(
+        expect.objectContaining({ prompt: expect.not.stringMatching(/hand-painted|painterly/u) }),
+      );
+    }
+  });
+
   it.each(['spread-1-lettering-guide', 'spread-1-lettering-right', 'opener-lettering-left'])(
     'bounds the native lettering request %s within the workflow stage budget',
     async (phase) => {

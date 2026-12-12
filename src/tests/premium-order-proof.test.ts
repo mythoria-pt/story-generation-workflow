@@ -78,6 +78,7 @@ describe('square order proof', () => {
       expect(back).toContain('alt="mythoria.pt"');
       expect(back).not.toContain(book.opening.synopsis);
       expect(html).not.toContain('class="cover-copy fit"');
+      expect(html).toContain('left:calc(50% - 251pt);bottom:calc(50% - 251pt)');
       expect(premiumCoverLogoForStyle('pixar_style')).toBe('pixar.jpg');
       expect(premiumCoverLogoForStyle('oil_painting')).toBe('oil-painting.jpg');
       expect(premiumCoverLogoForStyle('euro_comic_book')).toBe('mythoria-logo.png');
@@ -87,6 +88,18 @@ describe('square order proof', () => {
         stop.message,
       );
       expect(capture.mock.calls[1]![0]).toContain('brand/mythoria-logo.png');
+
+      book.artDirectionVersion = 1;
+      book.casewrapCompositionVersion = 1;
+      await expect(
+        renderSquarePdf(book, '', 'cover', unavailable, unavailable, {
+          coverDimensions: { width: 1368, height: 738 },
+          coverPageCount: 34,
+        }),
+      ).rejects.toThrow(stop.message);
+      expect(capture.mock.calls[2]![0]).toContain(
+        'left:calc(50% - 222pt);bottom:calc(50% - 222pt);width:220pt;height:92pt',
+      );
     } finally {
       capture.mockRestore();
     }

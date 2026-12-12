@@ -11,6 +11,7 @@ import { renderOrderProof, OrderProofRequest } from '@/services/order-proof.js';
 import { premiumInvitationManifestFixture } from './fixtures/premium-book.js';
 import { squarePackage } from '@/services/premium-order-proof.js';
 import * as squareProof from '@/services/premium-order-proof.js';
+import * as luluPrintProfile from '@/services/lulu-print-profile.js';
 
 function storageFixture() {
   const objects = new Map<string, Buffer>();
@@ -259,6 +260,76 @@ describe('paid order PDF generations', () => {
         .success,
     ).toBe(false);
   });
+  it('uses the accepted A5 hardcover spine band while reusing the 799-page source', async () => {
+    const { bucket } = storageFixture();
+    const request = OrderProofRequest.parse({ ...ids(), provider: 'lulu', binding: 'hardcover' });
+    const interior = await PDFDocument.create();
+    for (let page = 0; page < 799; page++) interior.addPage();
+    const interiorBytes = await interior.save();
+    jest.spyOn(StoryService.prototype, 'getStoryForPrint').mockResolvedValue({
+      storyId: request.storyId,
+      chapters: [{ title: 'Start' }],
+      title: 'Test',
+      coverUri: 'test.png',
+    } as never);
+    const renderInterior = jest
+      .spyOn(PrintService.prototype, 'generateInteriorVariant')
+      .mockImplementation(async (_story, path) => {
+        await writeFile(path, interiorBytes);
+        return {
+          interiorPdfPath: path,
+          interiorHtml: '',
+          interiorPreProcessedPdfPath: path,
+          interiorPostProcessedPdfPath: path,
+          imagePageNumbers: [],
+        };
+      });
+    const renderCover = jest.spyOn(PrintService.prototype, 'generateCoverHTML').mockReturnValue('');
+    jest.spyOn(PrintService.prototype, 'generateInteriorHTML').mockReturnValue('');
+    jest.spyOn(PrintService.prototype, 'renderPDF').mockImplementation(async (_html, options) => {
+      await writeFile(options.outputPath, 'mock cover');
+    });
+    jest
+      .spyOn(CMYKConversionService.prototype, 'flattenForLulu')
+      .mockImplementation(async (src, dest) => {
+        await writeFile(dest, await readFile(src));
+        return dest;
+      });
+    jest.spyOn(luluPrintProfile, 'loadSrgbProfile').mockResolvedValue(Buffer.from('mock profile'));
+    jest.spyOn(luluPrintProfile, 'finishLuluPdf').mockImplementation(async (bytes) => bytes);
+    jest.spyOn(luluPrintProfile, 'inspectLuluAssets').mockResolvedValue([]);
+    jest
+      .spyOn(PrintQualityService.prototype, 'runDeterministicChecks')
+      .mockResolvedValue({ criticalErrors: [] } as never);
+
+    const preliminary = await renderOrderProof(bucket, request, loadArtwork);
+    const coverDimensions = { width: 1300, height: 700 };
+    const finalRequest = OrderProofRequest.parse({
+      ...request,
+      coverDimensions,
+      coverPageCount: 800,
+    });
+    const result = await renderOrderProof(bucket, finalRequest, loadArtwork);
+    expect(result).toMatchObject({
+      interior: preliminary.interior,
+      pageCount: 799,
+      coverPageCount: 800,
+    });
+    expect(renderCover).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        spineWidthMM:
+          (luluPrintProfile.luluSpinePoints('hardcover', 800, coverDimensions.width) * 25.4) / 72,
+      }),
+    );
+    await expect(renderOrderProof(bucket, finalRequest, loadArtwork)).resolves.toEqual(result);
+    await expect(
+      renderOrderProof(bucket, { ...finalRequest, coverPageCount: 798 }, loadArtwork),
+    ).rejects.toThrow('does not match the pinned interior');
+    expect(renderInterior).toHaveBeenCalledTimes(1);
+    expect(renderCover).toHaveBeenCalledTimes(1);
+  });
+
   it('elects the same final pair for concurrent and repeated prepares, isolating later revisions', async () => {
     const { objects, bucket } = storageFixture();
     const request = ids();

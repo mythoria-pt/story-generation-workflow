@@ -3,6 +3,7 @@ import type { premiumAudience } from './premium-book-contract.js';
 import {
   LEGACY_PREMIUM_PAGE_COUNT,
   PREMIUM_EMBEDDED_LETTERING_EDITION,
+  PREMIUM_CASEWRAP_COMPOSITION_VERSION,
   PREMIUM_GENERATION_DESIGN_VERSION,
   PREMIUM_LETTERED_CHARACTER_LIMIT,
   PREMIUM_PAGE_COUNT,
@@ -59,7 +60,7 @@ function mixedLayoutInstructions(audience: Audience, generationDesignVersion?: 1
     audience === 'children_0-2'
       ? 'For ages 0–2, favour pointing, clear silhouettes, one action and a short rhythmic phrase. A repeated call and response may earn two pictures.'
       : 'For ages 3–6, consider dialogue, anticipation and cause and effect. Keep a preschooler’s emotional or visual discovery central, even when more narration fits.',
-    'panorama: one wide scene. Choose it for scale, a shared setting or an expansive reveal, such as the first sight of a harbour. Put one painterly instant in action. Use right_only or both_pages and leave both page briefs empty.',
+    'panorama: one wide scene. Choose it for scale, a shared setting or an expansive reveal, such as the first sight of a harbour. Describe one drawable instant in action. Use right_only or both_pages and leave both page briefs empty.',
     'illustration_facing_text: one full square picture opposite a quiet typeset page. Choose it for a letter, a conversation or a longer thought carried by one image, such as a grandparent explaining why they kept a paper boat. right_only places the passage on the right, left_only on the left. Choose the side according to what the reader should encounter first. Supply only the illustrated side’s brief.',
     'paired_illustrations: two independent square scenes, such as a mitten falling and a gull catching it. Give each page a distinct visual brief, with consistent characters, props, scale and palette. Choose both_pages, left_only, right_only or wordless. Use one complete beat per picture.',
     'For each spread, summarize the beat in action and give one short editorial reason in rationale. Keep faces, words and important details clear of trim and gutter. Describe quiet space for lettering where words sit on art. Supply a concrete localized accessibility description on every silent illustrated side. Use empty strings for the other descriptions, for unneeded briefs and for silent narration.',
@@ -76,11 +77,13 @@ export function buildPremiumStoryboardPrompt(book: {
   audience: Audience;
   opening: { locale: string; title: string };
   direction: string;
+  illustrationStyle?: string | undefined;
   characters: string;
   editionLayout?: typeof PREMIUM_EMBEDDED_LETTERING_EDITION | undefined;
   spreadLayoutVersion?: 1 | undefined;
   generationDesignVersion?: typeof PREMIUM_GENERATION_DESIGN_VERSION | undefined;
   artDirectionVersion?: 1 | undefined;
+  casewrapCompositionVersion?: typeof PREMIUM_CASEWRAP_COMPOSITION_VERSION | undefined;
   pageCount?: typeof LEGACY_PREMIUM_PAGE_COUNT | typeof PREMIUM_PAGE_COUNT;
 }): string {
   const pageCount = book.pageCount ?? PREMIUM_PAGE_COUNT;
@@ -112,6 +115,11 @@ export function buildPremiumStoryboardPrompt(book: {
             : 'Plan a quiet, naturally lit part of the illustration for each narrated passage. The saved words will be hand-lettered into the finished picture. Describe lighting and space in the scene. Keep the canonical narration in its text fields so the lettering stage receives the exact manuscript.',
         ]
       : []),
+    ...(book.illustrationStyle
+      ? [
+          `Carry this illustration style through the visual guide and scene briefs: ${book.illustrationStyle}`,
+        ]
+      : []),
     `Choose openingDesign once for this book. Select the motif that best evokes a recurring object, a meaningful detail or the feeling of this story. The same small drawing appears on its title and dedication. Available motifs are ${premiumOpeningMotifs.join(', ')}. Choose one light pastel background for the four opening pages. The palette, in order, is cream, peach, rose, lilac, sky blue, sea glass, sage and butter yellow: ${premiumOpeningColors.join(', ')}. Pick the colour that echoes this story's setting, mood or illustration palette. Leave motifs and opening backgrounds out of the narrative illustration instructions.`,
     ...(book.spreadLayoutVersion
       ? [
@@ -126,6 +134,11 @@ export function buildPremiumStoryboardPrompt(book: {
           'Keep visualGuide limited to the book’s illustrative medium, palette, shape language and recurring characters’ stable visible likenesses. Omit every vehicle, location, setting, prop, carried item, incidental accessory and scene detail from visualGuide. Put each required object or location only in the brief for each scene where it actually appears. A title, recurring character, motif or shared story setting does not make its associated objects globally present.',
           'Name only characters who are physically visible in each illustration brief. A character can be mentioned in narration without appearing in the artwork. If the moment belongs to a single character, state that they are alone.',
           'Keep each cover and scene brief self-contained. Use a single strong visual focus, a simple setting and only the objects required for that moment. For front, describe one iconic spoiler-free scene, with room for the exact title added during illustration. For back, describe a complementary wordless image with clear space at lower left for the publisher badge. For both briefs, omit lettering, logos and summaries of other scenes.',
+        ]
+      : []),
+    ...(book.casewrapCompositionVersion
+      ? [
+          'Plan the front cover with a wider view that leaves breathing room around the centered main action and a quiet space for compact title lettering above it. Plan the back cover around one smaller focal subject above or to the right of a quiet lower-left area for the publisher badge. Let background scenery extend to the edges of both covers.',
         ]
       : []),
     ...(book.artDirectionVersion

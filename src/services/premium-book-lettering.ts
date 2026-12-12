@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { premiumAudience } from './premium-book-contract.js';
+import { premiumCasewrapComposition, type premiumAudience } from './premium-book-contract.js';
 import {
   premiumPictureBookArtDirection,
   premiumSimpleSceneDirection,
@@ -11,6 +11,10 @@ export type PremiumLetteredPage = {
 };
 export const PREMIUM_PROOF_LETTERING_INSET = 0.12;
 const proofLetteringClearance = `Keep every glyph, accent and flourish at least ${PREMIUM_PROOF_LETTERING_INSET * 100}% from every edge of the visible trim. Keep the surrounding area uninterrupted and do not reduce readability to make it fit.`;
+
+const { safeInset, badgeReserve, titleBottom } = premiumCasewrapComposition;
+const casewrapInset = Math.round(safeInset * 100);
+export const premiumCasewrapBadgeArea = `the rectangle ${Math.round(badgeReserve.left * 100)}–${Math.round(badgeReserve.right * 100)}% from the left and ${Math.round(badgeReserve.top * 100)}–${Math.round(badgeReserve.bottom * 100)}% from the top of the visible trim`;
 
 export function premiumLetteredPageReferences(cast: Buffer, guideCrop?: Buffer): Buffer[] {
   return [guideCrop ?? cast];
@@ -48,6 +52,7 @@ export function buildPremiumDesignCoverPrompt({
   locale,
   correction,
   artDirectionVersion,
+  casewrapCompositionVersion,
 }: {
   side: 'front' | 'back';
   guide: string;
@@ -56,11 +61,17 @@ export function buildPremiumDesignCoverPrompt({
   locale: string;
   correction: boolean;
   artDirectionVersion?: 1 | undefined;
+  casewrapCompositionVersion?: 1 | undefined;
 }) {
   return [
     'Paint one square, full-bleed children’s picture-book cover. Keep all essential details well inside the trim and away from the binding. Show the cover artwork directly with no border, book mockup or panels.',
     premiumPictureBookArtDirection,
     premiumSimpleSceneDirection,
+    ...(casewrapCompositionVersion
+      ? [
+          `Compose for the visible trim of a hardcover, inside the full-bleed square. Pull back to a relaxed framing and keep the main action, faces, gestures and essential objects at least ${casewrapInset}% inside each trim edge. Let quiet background continue through the bleed and around the outside board edges and hinge.`,
+        ]
+      : []),
     ...(correction
       ? [
           'The first reference is the current cover. Preserve its unmentioned illustration details and follow the stated cover treatment.',
@@ -69,12 +80,23 @@ export function buildPremiumDesignCoverPrompt({
     side === 'front'
       ? [
           `Paint the following ${locale} book title into the art exactly once as large, clear hand lettering. Give it a calm, high-contrast background, readable line breaks and generous safe margins. Preserve every name, accent, capital and punctuation mark. Include no other writing, numbers, logos or labels. The brackets below mark the title input and do not belong in the artwork.`,
-          ...(artDirectionVersion ? [proofLetteringClearance] : []),
+          ...(casewrapCompositionVersion
+            ? [
+                `Center the entire lettering block horizontally in the upper ${Math.round(titleBottom * 100)}% of the visible trim, including accents and flourishes. Aim for about two-thirds of the trim width, with at least ${casewrapInset}% clearance from every edge. Use balanced lines for longer titles. Place the smaller, centered character group beneath the lettering, with breathing room between them.`,
+              ]
+            : artDirectionVersion
+              ? [proofLetteringClearance]
+              : []),
           '<title>',
           title,
           '</title>',
         ].join('\n')
       : 'Keep the artwork entirely wordless and free of letters, numerals, marks resembling writing, labels, logos and watermarks. Reserve a quiet rectangle of uninterrupted background in the lower-left safe area for a publisher mark applied later. Do not draw an outline or placeholder around it.',
+    ...(casewrapCompositionVersion && side === 'back'
+      ? [
+          `Place the focal subject above or to the right of the lower-left badge area. Reserve ${premiumCasewrapBadgeArea} as quiet background; keep faces, gestures and meaningful objects clear of it.`,
+        ]
+      : []),
     `Visual style and likeness guide: ${guide}`,
     `Cover scene: ${scene}`,
   ].join('\n');
@@ -117,7 +139,7 @@ export function buildPremiumLetteredPagePrompt({
       ? [
           `Paint only the ${side} half of one continuous illustration. The attached image is the authoritative square crop for that half and includes the bleed. Match its subjects, positions, scale, perspective, light and colours. Keep every subject confined to the part shown in this crop. Any character, prop or place named in the narration only belongs in the illustration if it already appears in this crop.`,
           `Keep a prop or stretch of scenery crossing the ${side === 'left' ? 'right' : 'left'} binding edge cut off at exactly the same place. Carry it beyond the canvas edge. Do not move it inward, complete it or redraw the whole scene on this page.`,
-          'Repaint the visible crop at the requested native size with convincing brush detail. Keep essential faces, gestures and clues inside safe trim and clear of the binding.',
+          'Render the visible crop at the requested native size with details appropriate to its illustration medium. Keep essential faces, gestures and clues inside safe trim and clear of the binding.',
           'If this crop shows calm sky, foliage or background reserved for narration with no characters in it, keep it free of characters—do not invent, add or repeat any character, animal or scene mentioned in the narration or shown on the other half of the spread.',
         ].join(' ')
       : 'Paint a single clear moment across the page. Use the character sheet for likeness and visual style. Leave every important expression, gesture and clue safely inside the visible trim.',

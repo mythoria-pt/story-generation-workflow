@@ -125,6 +125,66 @@ describe('independent premium lettering review', () => {
     expect(complete.mock.calls[0]?.[0]).toContain('decorative capital strokes');
   });
 
+  it('checks centered casewrap title bounds and keeps the focal art clear of the back badge', async () => {
+    const sample = await image(32, 32);
+    const casewrapScope = {
+      ...scope,
+      artDirectionVersion: 1,
+      casewrapCompositionVersion: 1,
+    } as const;
+    const title = 'Mateus e o Leão';
+    const scene = 'Mateus embraces a lion.';
+    const checks = {
+      coherentArtwork: true,
+      safeComposition: true,
+      childlikeArtwork: true,
+      readableLettering: true,
+      sceneActionAccurate: true,
+    };
+    const front = {
+      ...checks,
+      transcription: title,
+      letteringBounds: { left: 0.16, top: 0.15, right: 0.84, bottom: 0.29 },
+      focalBounds: { left: 0.18, top: 0.35, right: 0.82, bottom: 0.82 },
+    };
+    const complete = jest.spyOn(GoogleGenAITextService.prototype, 'complete');
+    const review = (side: 'front' | 'back') =>
+      reviewPremiumDesignCover(casewrapScope, config, side, sample, sample, scene, title);
+
+    complete.mockResolvedValueOnce(JSON.stringify(front));
+    await expect(review('front')).resolves.toBeUndefined();
+    complete.mockResolvedValueOnce(
+      JSON.stringify({
+        ...front,
+        letteringBounds: { ...front.letteringBounds, left: 0.31, right: 0.85 },
+        focalBounds: { ...front.focalBounds, right: 0.9 },
+      }),
+    );
+    await expect(review('front')).rejects.toMatchObject({
+      failedChecks: ['safeLettering', 'safeComposition'],
+    });
+    complete.mockResolvedValueOnce(
+      JSON.stringify({
+        ...checks,
+        transcription: '',
+        focalBounds: { left: 0.2, top: 0.55, right: 0.46, bottom: 0.8 },
+      }),
+    );
+    await expect(review('back')).rejects.toMatchObject({ failedChecks: ['safeComposition'] });
+    expect(complete.mock.calls[2]?.[0]).toContain('11–52% from the left');
+    expect(
+      buildPremiumDesignCoverPrompt({
+        ...casewrapScope,
+        side: 'front',
+        scene,
+        guide: 'Watercolour.',
+        title,
+        locale: 'pt-PT',
+        correction: false,
+      }),
+    ).toContain('smaller, centered character group');
+  });
+
   it('rejects a panorama missing its carried case and asks for a revised scene with room at the fold', async () => {
     const sample = await image(32, 32);
     const complete = jest.spyOn(GoogleGenAITextService.prototype, 'complete');

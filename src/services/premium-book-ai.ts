@@ -6,10 +6,15 @@ import { logger } from '@/config/logger.js';
 import type { TextGenerationUsage } from '@/ai/interfaces.js';
 import { GoogleGenAITextService } from '@/ai/providers/google-genai/text.js';
 import { TokenUsageTrackingService, type TokenUsageRequest } from './token-usage-tracking.js';
-import { PremiumBookError, type PremiumImageConfig } from './premium-book-contract.js';
+import {
+  PremiumBookError,
+  premiumCasewrapComposition,
+  type PremiumImageConfig,
+} from './premium-book-contract.js';
 import type { PremiumSpreadReviewAreas } from './premium-book-artwork.js';
 import {
   exactPremiumLettering,
+  premiumCasewrapBadgeArea,
   PREMIUM_PROOF_LETTERING_INSET,
   premiumSingleSceneDirection,
   type PremiumLetteredPage,
@@ -152,6 +157,8 @@ type Scope = {
   revision: string;
   generationDesignVersion?: 1 | undefined;
   artDirectionVersion?: 1 | undefined;
+  casewrapCompositionVersion?: 1 | undefined;
+  illustrationStyle?: string | undefined;
 };
 
 // A spread stage can plan once, generate once and review two placements within
@@ -475,17 +482,23 @@ const pageLetteringBounds = z.object({ left: letteringBounds, right: letteringBo
 const measureLettering =
   'Measure the outermost extent of every visible letter, punctuation mark, accent and title flourish in trim coordinates from 0 to 1, with (0, 0) at the top left. Report the four edges of one enclosing rectangle. Return null if there is no lettering. Do not ignore decorative capital strokes or infer the extent from your transcription alone.';
 
-function safeLetteringBounds(bounds: LetteringBounds, hasLettering: boolean) {
-  if (!hasLettering) return bounds === null;
+function withinTrimInset(
+  bounds: LetteringBounds,
+  inset: number,
+): bounds is NonNullable<LetteringBounds> {
   return (
     bounds !== null &&
     bounds.left < bounds.right &&
     bounds.top < bounds.bottom &&
-    bounds.left >= PREMIUM_PROOF_LETTERING_INSET &&
-    bounds.top >= PREMIUM_PROOF_LETTERING_INSET &&
-    bounds.right <= 1 - PREMIUM_PROOF_LETTERING_INSET &&
-    bounds.bottom <= 1 - PREMIUM_PROOF_LETTERING_INSET
+    bounds.left >= inset &&
+    bounds.top >= inset &&
+    bounds.right <= 1 - inset &&
+    bounds.bottom <= 1 - inset
   );
+}
+
+function safeLetteringBounds(bounds: LetteringBounds, hasLettering: boolean) {
+  return hasLettering ? withinTrimInset(bounds, PREMIUM_PROOF_LETTERING_INSET) : bounds === null;
 }
 
 export async function reviewPremiumLetteredArtwork(
@@ -656,8 +669,8 @@ export async function reviewPremiumLetteredArtwork(
 }
 
 const safePictureBookFramings = [
-  'Keep this strictly gentle, wholesome, non-threatening children’s picture-book artwork in an original hand-painted illustrated style: warm friendly mood, zero danger, zero realistic photographic likeness, and strictly original non-trademarked illustration.',
-  'Strictly gentle, wholesome original children’s book illustration. Render only soft, peaceful painterly artwork and legible hand lettering faithfully matching the attached reference image; depict no scary, dangerous, photorealistic, or trademarked character designs.',
+  'Keep this strictly gentle, wholesome, non-threatening children’s picture-book artwork in the requested illustration medium: warm friendly mood, zero danger, zero realistic photographic likeness, and strictly original non-trademarked illustration.',
+  'Strictly gentle, wholesome original children’s book illustration. Render peaceful artwork in the requested illustration medium and preserve any required hand lettering; depict no scary, dangerous, photorealistic, or trademarked character designs.',
 ];
 
 function isModerationBlock(error: unknown): error is InstanceType<typeof OpenAI.APIError> {
@@ -711,7 +724,13 @@ export async function generatePremiumImage(
   let output;
   const started = Date.now();
   try {
-    const prompts = [prompt, ...safePictureBookFramings.map((framing) => `${prompt}\n${framing}`)];
+    const styledPrompt = scope.illustrationStyle
+      ? `${prompt}\nIllustration style: ${scope.illustrationStyle}`
+      : prompt;
+    const prompts = [
+      styledPrompt,
+      ...safePictureBookFramings.map((framing) => `${styledPrompt}\n${framing}`),
+    ];
     for (const [attempt, effectivePrompt] of prompts.entries()) {
       try {
         output = await requestImage(effectivePrompt);
@@ -803,6 +822,11 @@ export async function reviewPremiumDesignCover(
   title: string,
   correction = false,
 ) {
+  const casewrap = scope.casewrapCompositionVersion ? premiumCasewrapComposition : undefined;
+  const frontInset = Math.round(
+    (casewrap?.safeInset ?? (scope.artDirectionVersion ? PREMIUM_PROOF_LETTERING_INSET : 0.06)) *
+      100,
+  );
   const images = await Promise.all([
     reviewJpeg(source),
     reviewJpeg(trim, Boolean(scope.artDirectionVersion)),
@@ -811,11 +835,13 @@ export async function reviewPremiumDesignCover(
     z.infer<typeof premiumCoverReview> & {
       sceneActionAccurate?: boolean | undefined;
       letteringBounds?: LetteringBounds | undefined;
+      focalBounds?: LetteringBounds | undefined;
     }
   > = scope.artDirectionVersion
     ? premiumCoverReview.extend({
         ...(!correction && { sceneActionAccurate: z.boolean() }),
         ...(side === 'front' && { letteringBounds }),
+        ...(casewrap && { focalBounds: letteringBounds }),
       })
     : premiumCoverReview;
   const review = await generatePremiumText(
@@ -829,26 +855,55 @@ export async function reviewPremiumDesignCover(
         : 'Approve coherentArtwork for one clear uncluttered illustration of the supplied scene, with no extra vehicles, props, locations or characters.',
       'Approve childlikeArtwork for simple silhouettes and visibly illustrated surfaces.',
       side === 'front'
-        ? `Approve safeComposition only if essential features and all title letters, accents and flourishes sit well within trim, at least ${scope.artDirectionVersion ? 12 : 6}% from every edge, and no text appears in bleed. Approve readableLettering only if the lettering is large and clear at children’s book size with sufficient contrast.`
+        ? `Approve safeComposition only if essential features and all title letters, accents and flourishes sit well within trim, at least ${frontInset}% from every edge, and no text appears in bleed. Approve readableLettering only if the lettering is large and clear at children’s book size with sufficient contrast.`
         : 'Approve safeComposition only if essential artwork is safely inside the trim, the lower-left area has a quiet uninterrupted background large enough for a publisher badge, and no writing appears in the bleed. Set readableLettering true if there is no lettering.',
       `Scene to check: ${JSON.stringify(scene)}`,
       ...(scope.artDirectionVersion && !correction ? [sceneActionReview] : []),
       ...(scope.artDirectionVersion && side === 'front'
         ? [`Report letteringBounds for the title. ${measureLettering}`]
         : []),
+      ...(casewrap
+        ? [
+            `Measure focalBounds on the exact trim (second image), from 0 to 1 with the origin at top left. Enclose all essential faces, gestures and objects or the main scenic focal point. Exclude incidental scenery. Report one tight rectangle. Approve safeComposition only if this focal area has clear space around it, inside the central ${Math.round((1 - 2 * casewrap.safeInset) * 100)}% of the trim on both axes.`,
+            side === 'front'
+              ? `The title must be horizontally centered in the upper ${Math.round(casewrap.titleBottom * 100)}% of the trim, with clear separation from the main action. The subject group should sit below it and feel centered, with a relaxed crop.`
+              : `Keep the back entirely wordless and approve safeComposition only if ${premiumCasewrapBadgeArea} has a quiet uninterrupted background for the publisher badge.`,
+          ]
+        : []),
     ].join('\n'),
     coverReview,
     images.map(({ data }) => data),
   );
-  const { transcription, letteringBounds: bounds, ...checks } = review;
+  const { transcription, letteringBounds: bounds, focalBounds, ...checks } = review;
   const failures = Object.entries(checks)
     .filter(([, approved]) => !approved)
     .map(([check]) => check as ReviewCheck);
   if (!exactPremiumLettering(transcription, side === 'front' ? title : '')) {
     failures.push(side === 'front' ? 'exactLettering' : 'noLettering');
   }
-  if (scope.artDirectionVersion && side === 'front' && !safeLetteringBounds(bounds ?? null, true))
-    failures.push('safeLettering');
+  if (scope.artDirectionVersion && side === 'front') {
+    const titleBounds = bounds ?? null;
+    const safeTitle = casewrap
+      ? withinTrimInset(titleBounds, casewrap.safeInset) &&
+        titleBounds.bottom <= casewrap.titleBottom &&
+        Math.abs((titleBounds.left + titleBounds.right) / 2 - 0.5) <= casewrap.titleCentreTolerance
+      : safeLetteringBounds(titleBounds, true);
+    if (!safeTitle) failures.push('safeLettering');
+  }
+  if (casewrap && !failures.includes('safeComposition')) {
+    const focal = focalBounds ?? null;
+    const badge = casewrap.badgeReserve;
+    if (
+      !withinTrimInset(focal, casewrap.safeInset) ||
+      (side === 'front' && bounds && focal.top < bounds.bottom) ||
+      (side === 'back' &&
+        focal.left < badge.right &&
+        focal.right > badge.left &&
+        focal.top < badge.bottom &&
+        focal.bottom > badge.top)
+    )
+      failures.push('safeComposition');
+  }
   if (failures.length) throw new PremiumArtworkReviewError(failures);
 }
 

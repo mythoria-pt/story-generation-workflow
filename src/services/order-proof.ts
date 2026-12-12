@@ -49,7 +49,7 @@ export const OrderProofRequest = z
     coverDimensions: z
       .object({ width: z.number().min(800).max(1500), height: z.number().min(600).max(900) })
       .optional(),
-    coverPageCount: z.literal([32, 33, 34]).optional(),
+    coverPageCount: z.number().int().min(24).max(800).optional(),
   })
   .strict()
   .refine(
@@ -75,14 +75,13 @@ export const OrderProofRequest = z
       value.coverPageCount === undefined ||
       Boolean(
         value.provider === 'lulu' &&
-        value.premiumBook &&
         value.coverDimensions &&
-        (value.coverPageCount === value.premiumPageCount ||
+        (!value.premiumBook ||
+          value.coverPageCount === value.premiumPageCount ||
           (value.premiumPageCount === 33 && value.coverPageCount === 34)),
       ),
     {
-      message:
-        'Square Lulu cover page count must match the source or include one final blank on a 33-page source',
+      message: 'Lulu cover page count requires supplier dimensions and a supported interior count',
     },
   );
 type Request = z.infer<typeof OrderProofRequest>;
@@ -109,7 +108,7 @@ type Source = { story: Story; artwork: Record<string, ArtworkReference> };
 type Dimensions = { width: number; height: number };
 type CompleteResult = Required<Omit<Result, 'coverPageCount'>>;
 type Final = {
-  result: CompleteResult;
+  result: CompleteResult & Pick<Result, 'coverPageCount'>;
   dimensions: Dimensions | null;
 };
 const hasCode = (error: unknown, code: number) =>
@@ -316,7 +315,7 @@ export async function renderOrderProof(
       throw new Error('Premium proof page count differs from the paid edition');
     const dir = await mkdtemp(join(tmpdir(), 'mythoria-square-proof-'));
     try {
-      const coverPageCount = request.coverPageCount ?? pageCount;
+      const coverPageCount = z.literal([32, 33, 34]).parse(request.coverPageCount ?? pageCount);
       if (request.coverDimensions) assertSquareCasewrap(request.coverDimensions, coverPageCount);
       const renderOptions =
         lulu && request.coverDimensions
@@ -455,10 +454,14 @@ export async function renderOrderProof(
     const { pageCount } = interior;
     if (lulu && !request.coverDimensions) return { pageCount, interior: interior.interior };
     const requested = request.coverDimensions ?? null;
-    const final = await stage<Final>(bucket, prefix + '/final.json', async () => {
+    const coverPageCount = request.coverPageCount ?? pageCount;
+    if (coverPageCount !== pageCount && (pageCount % 2 !== 1 || coverPageCount !== pageCount + 1))
+      throw new Error('Lulu cover page count does not match the pinned interior');
+    const finalManifest = request.coverPageCount === undefined ? '/final.json' : '/lulu-final.json';
+    const final = await stage<Final>(bucket, prefix + finalManifest, async () => {
       const dimensions = print.calculateDimensions(pageCount);
       if (lulu && requested) {
-        const spine = luluSpinePoints(request.binding, pageCount, requested.width);
+        const spine = luluSpinePoints(request.binding, coverPageCount, requested.width);
         if (request.binding === 'paperback' && Math.abs(requested.height - luluInterior.height) > 2)
           throw new Error('Unexpected paperback height');
         if (request.binding === 'hardcover' && requested.height < luluInterior.height + 72)
@@ -515,12 +518,14 @@ export async function renderOrderProof(
           qaPassed: critical.length === 0,
           qaCriticalCount: critical.length,
           issues: [...new Set(issues)],
+          ...(request.coverPageCount === undefined ? {} : { coverPageCount }),
         },
       };
     });
     if (
       final.dimensions?.width !== requested?.width ||
-      final.dimensions?.height !== requested?.height
+      final.dimensions?.height !== requested?.height ||
+      final.result.coverPageCount !== request.coverPageCount
     )
       throw new Error('Existing proof uses different dimensions');
     return final.result;

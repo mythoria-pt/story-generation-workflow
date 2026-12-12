@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
+import { PromptService } from '@/services/prompt.js';
 import {
   PREMIUM_EMBEDDED_LETTERING_EDITION,
   mixedGeneratedPremiumBoard,
@@ -90,4 +91,22 @@ describe.each(['children_0-2', 'children_3-6'] as const)('new picture books for 
     });
     expect(buildPremiumStoryboardPrompt(book)).not.toContain(premiumPictureBookArtDirection);
   });
+});
+
+it('carries the frozen Pixar style into the visual guide and scene briefs', async () => {
+  const { style } = await PromptService.getImageStylePrompt('pixar_style');
+  const book = {
+    audience: 'children_3-6' as const,
+    opening: { locale: 'pt-PT', title: 'Bea e o Macaco no Nariz' },
+    direction: '{"graphicalStyle":"pixar_style"}',
+    characters: 'Rui',
+    editionLayout: PREMIUM_EMBEDDED_LETTERING_EDITION,
+  };
+  const prompt = buildPremiumStoryboardPrompt({ ...book, illustrationStyle: style });
+
+  expect(style).toContain('cartoonish');
+  expect(prompt).toContain(
+    `Carry this illustration style through the visual guide and scene briefs: ${style}`,
+  );
+  expect(buildPremiumStoryboardPrompt(book)).not.toContain('sculpted locks of hair');
 });

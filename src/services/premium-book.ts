@@ -14,6 +14,7 @@ import {
 import { getEnvironment } from '@/config/environment.js';
 import { normalizeLocale } from '@/config/locales.js';
 import { getStorageService } from './storage-singleton.js';
+import { PromptService } from './prompt.js';
 import {
   getWhispererPrivateStorage,
   isScopedWhispererPhoto,
@@ -88,6 +89,7 @@ import {
   LEGACY_PREMIUM_PAGE_COUNT,
   openingPlan,
   PREMIUM_ART_DIRECTION_VERSION,
+  PREMIUM_CASEWRAP_COMPOSITION_VERSION,
   PREMIUM_BOOK_TYPE,
   PREMIUM_EMBEDDED_LETTERING_EDITION,
   PREMIUM_GENERATION_DESIGN_VERSION,
@@ -188,6 +190,7 @@ const frozenSchema = z
     audience: premiumAudience,
     opening: openingPlan.omit({ synopsis: true }),
     direction: z.string(),
+    illustrationStyle: z.string().min(1).optional(),
     characters: z.string(),
     referenceImages: z.array(premiumAsset).max(5),
     castReferenceImages: z.array(premiumAsset).max(5).optional(),
@@ -198,6 +201,7 @@ const frozenSchema = z
     spreadLayoutVersion: z.literal(1).optional(),
     generationDesignVersion: z.literal(PREMIUM_GENERATION_DESIGN_VERSION).optional(),
     artDirectionVersion: z.literal(PREMIUM_ART_DIRECTION_VERSION).optional(),
+    casewrapCompositionVersion: z.literal(PREMIUM_CASEWRAP_COMPOSITION_VERSION).optional(),
     coverBrandLogo: premiumCoverLogo.optional(),
   })
   .refine(
@@ -210,6 +214,7 @@ const frozenSchema = z
     ({
       generationDesignVersion,
       artDirectionVersion,
+      casewrapCompositionVersion,
       coverBrandLogo,
       spreadLayoutVersion,
       editionLayout,
@@ -218,6 +223,7 @@ const frozenSchema = z
       Boolean(generationDesignVersion) === Boolean(coverBrandLogo) &&
       Boolean(generationDesignVersion) === Boolean(castReferenceImages) &&
       (!artDirectionVersion || Boolean(generationDesignVersion)) &&
+      (!casewrapCompositionVersion || Boolean(artDirectionVersion)) &&
       (!generationDesignVersion || Boolean(spreadLayoutVersion && editionLayout)),
     { path: ['generationDesignVersion'], message: 'Invalid frozen cover treatment' },
   );
@@ -268,6 +274,8 @@ type Scope = {
   editionLayout?: FrozenBook['editionLayout'];
   generationDesignVersion?: FrozenBook['generationDesignVersion'];
   artDirectionVersion?: FrozenBook['artDirectionVersion'];
+  casewrapCompositionVersion?: FrozenBook['casewrapCompositionVersion'];
+  illustrationStyle?: FrozenBook['illustrationStyle'];
   audience?: FrozenBook['audience'];
   opening?: Pick<FrozenBook['opening'], 'locale'>;
 };
@@ -580,6 +588,10 @@ async function freezeInput(
     if (photos.length === 5) break;
   }
   const locale = normalizeLocale(story.storyLanguage);
+  const illustrationStyle =
+    story.graphicalStyle === 'pixar_style'
+      ? (await PromptService.getImageStylePrompt(story.graphicalStyle)).style
+      : undefined;
   return {
     ...scope,
     audience: marker.audience,
@@ -601,6 +613,7 @@ async function freezeInput(
       persona: story.literaryPersona,
       customWritingPersona: story.customWritingPersona,
     }),
+    ...(illustrationStyle && { illustrationStyle }),
     characters: JSON.stringify(descriptions),
     referenceImages: photos,
     castReferenceImages: castPhotos,
@@ -610,6 +623,7 @@ async function freezeInput(
     spreadLayoutVersion: 1,
     generationDesignVersion: PREMIUM_GENERATION_DESIGN_VERSION,
     artDirectionVersion: PREMIUM_ART_DIRECTION_VERSION,
+    casewrapCompositionVersion: PREMIUM_CASEWRAP_COMPOSITION_VERSION,
     coverBrandLogo: premiumCoverLogoForStyle(story.graphicalStyle),
   };
 }
@@ -779,6 +793,7 @@ async function createDesignCover(
       locale,
       correction,
       artDirectionVersion: scope.artDirectionVersion,
+      casewrapCompositionVersion: scope.casewrapCompositionVersion,
     }),
     PREMIUM_NATIVE_PAGE_SIZE,
     references,
@@ -1748,6 +1763,9 @@ async function assemble(
       coverBrandLogo: book.coverBrandLogo,
     }),
     ...(book.artDirectionVersion && { artDirectionVersion: book.artDirectionVersion }),
+    ...(book.casewrapCompositionVersion && {
+      casewrapCompositionVersion: book.casewrapCompositionVersion,
+    }),
     format: {
       ...PREMIUM_FORMAT,
       pageCount: book.invitation ? PREMIUM_PAGE_COUNT : LEGACY_PREMIUM_PAGE_COUNT,
@@ -2315,6 +2333,7 @@ export async function correctPremiumSpread(
       editionLayout: current.editionLayout,
       generationDesignVersion: current.generationDesignVersion,
       artDirectionVersion: current.artDirectionVersion,
+      casewrapCompositionVersion: current.casewrapCompositionVersion,
     };
     const change = `Edit the supplied existing illustration. Preserve all unmentioned features. Requested change: ${input.artworkInstructions}`;
     const art = await stage(
