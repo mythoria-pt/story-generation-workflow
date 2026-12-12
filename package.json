@@ -63,7 +63,7 @@
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
     "puppeteer": "^25.18.1",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tmp": "^0.2.7",
     "winston": "^3.19.0",
     "ws": "^8.23.0",
@@ -92,8 +92,8 @@
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "@img/sharp-linux-arm64": "0.35.5",
-    "@img/sharp-linux-x64": "0.35.5"
+    "@img/sharp-linux-arm64": "0.35.6",
+    "@img/sharp-linux-x64": "0.35.6"
   },
   "overrides": {
     "openai": {
@@ -110,7 +110,7 @@
     },
     "test-exclude": {
       "glob": "14.0.6",
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.12"
     },
     "node-domexception": "$node-domexception",
     "drizzle-kit": {
@@ -123,7 +123,7 @@
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": false,
     "protobufjs@7.6.6": false,
-    "puppeteer@25.18.1": true
+    "puppeteer@25.19.0": true
   },
   "engines": {
     "node": "24.18.1"
