@@ -64,11 +64,6 @@ export class OpenAIImageService implements IImageGenerationService {
   private client: OpenAI;
   private model: string;
   private imageModel: string;
-  /**
-   * Stores the last Responses API response ID so the next sequential image
-   * generation can pass `previous_response_id` for implicit style continuity.
-   */
-  private lastResponseId: string | undefined;
   // private maxRetries: number; // Will be used in future retry logic
   constructor(config: OpenAIConfig) {
     this.client = new OpenAI({
@@ -229,7 +224,7 @@ export class OpenAIImageService implements IImageGenerationService {
           toolConfig,
           temperature: 1,
           maxOutputTokens: 8192,
-          store: options?.privateContent ? false : true,
+          store: false,
         });
       }
 
@@ -291,9 +286,7 @@ export class OpenAIImageService implements IImageGenerationService {
         tools: [toolConfig],
         temperature: 1,
         max_output_tokens: 8192,
-        store: options?.privateContent ? false : true,
-        // Chain sequential image generations for implicit style continuity
-        ...(this.lastResponseId ? { previous_response_id: this.lastResponseId } : {}),
+        store: false,
       });
 
       const response = await this.client.responses.create(buildRequestBody() as any);
@@ -345,11 +338,6 @@ export class OpenAIImageService implements IImageGenerationService {
       }
 
       const buffer = Buffer.from(base64Data, 'base64');
-
-      // Store response ID for sequential style continuity via previous_response_id
-      if (responseData.id) {
-        this.lastResponseId = responseData.id;
-      }
 
       // Attach response metadata to the buffer so the tracking middleware can read
       // real usage numbers and the response ID instead of using hardcoded estimates.
@@ -500,7 +488,7 @@ export class OpenAIImageService implements IImageGenerationService {
         ],
         temperature: 1,
         max_output_tokens: 8192,
-        store: options?.privateContent ? false : true,
+        store: false,
       });
 
       const response = await this.client.responses.create(buildEditRequest() as any);

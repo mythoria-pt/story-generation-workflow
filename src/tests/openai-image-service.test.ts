@@ -37,6 +37,25 @@ describe('OpenAIImageService', () => {
     mockResponsesCreate.mockResolvedValue(successfulImageResponse());
   });
 
+  it('never carries an earlier cover into a chapter, even on a reused provider', async () => {
+    const service = new OpenAIImageService({
+      apiKey: 'test-key',
+      model: 'gpt-5.5',
+      imageModel: 'gpt-image-2.5-flare',
+    });
+    await service.generate('Yellow Lantern', {
+      imageType: 'front_cover',
+      bookTitle: 'Yellow Lantern',
+    });
+    await service.generate('A quiet forest', { imageType: 'chapter', privateContent: true });
+    expect(mockResponsesCreate).toHaveBeenCalledTimes(2);
+    for (const [request] of mockResponsesCreate.mock.calls) {
+      expect(request).not.toHaveProperty('previous_response_id');
+      expect(request).toHaveProperty('store', false);
+    }
+    expect(JSON.stringify(mockResponsesCreate.mock.calls[1])).not.toContain('Yellow Lantern');
+  });
+
   it('omits unsupported input_fidelity for gpt-image-2.5-flare image generation tool requests', async () => {
     const service = new OpenAIImageService({
       apiKey: 'test-key',
