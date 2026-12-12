@@ -157,10 +157,10 @@ export class OpenAIImageService implements IImageGenerationService {
                 systemMessage = `This image is the front cover of a book, title "${bookTitle}".`;
                 break;
               case 'back_cover':
-                systemMessage = `This image is the back cover of a book, title "${bookTitle}".`;
+                systemMessage = `Create wordless back-cover art with no writing, titles or logos.`;
                 break;
               case 'chapter':
-                systemMessage = `This image is an illustration for a chapter in the book "${bookTitle}". Create a scene that captures the essence of the chapter content.`;
+                systemMessage = `Create a wordless interior scene, ignoring all lettering in the references.`;
                 break;
               default:
                 systemMessage = `This image is an illustration for the book "${bookTitle}".`;
@@ -204,7 +204,10 @@ export class OpenAIImageService implements IImageGenerationService {
         });
 
         // Ultimate fallback
-        systemMessage = `This image is for the book "${bookTitle}". ${prompt} Create a high-quality, detailed image with good composition and visual appeal.`;
+        systemMessage =
+          options?.imageType !== 'front_cover'
+            ? 'Create wordless artwork without any lettering.'
+            : `This image is for the book "${bookTitle}". ${prompt} Create a high-quality, detailed image with good composition and visual appeal.`;
       }
 
       const toolConfig: OpenAIImageToolConfig = {

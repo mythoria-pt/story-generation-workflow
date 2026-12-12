@@ -1,5 +1,34 @@
+import guidance from '../prompts/en-US/target-audience-guidance.json';
 import { parse } from 'node-html-parser';
 import { z } from 'zod';
+
+// Keep full recent prose and representative scene edges from earlier chapters.
+// Earlier chapter beats remain in the narrative outline. No extra inference or mutable state.
+export function chapterHistory(
+  chapters: ReadonlyArray<{ chapterNumber: number; htmlContent: string }>,
+  compact = true,
+) {
+  return chapters
+    .map(({ chapterNumber, htmlContent }, index) => {
+      const label = 'Chapter ' + chapterNumber;
+      if (!compact || index >= chapters.length - 2 || htmlContent.length <= 2400)
+        return label + '\n' + htmlContent;
+      const paragraphs = parse(htmlContent)
+        .querySelectorAll('p')
+        .map((p) => p.textContent.trim())
+        .filter(Boolean);
+      const text = paragraphs.join('\n') || htmlContent;
+      if (text.length <= 2400) return label + '\n' + text;
+      return (
+        label +
+        ' (excerpts)\n' +
+        text.slice(0, 800).replace(/\s+\S*$/, '') +
+        '\n[…]\n' +
+        text.slice(-1600).replace(/^\S*\s+/, '')
+      );
+    })
+    .join('\n\n');
+}
 
 export type StoryTextMode = 'whole_story' | 'chapter_by_chapter';
 export interface StoryTextPolicy {
@@ -21,9 +50,16 @@ export function selectStoryTextMode(
 }
 /** Preserve the depth measured in the existing adult prose pipeline; explicit author/genre requirements win. */
 export function narrativeLengthGuidance(audience: string): string {
-  return ['young_adult_15-17', 'adult_18+'].includes(audience)
-    ? 'For prose fiction, aim for approximately 1,500-2,000 words per chapter with developed scenes, dialogue and reflection. Give each chapter the same depth it would receive when written individually. Do not compress later chapters to fit a single response. Explicit author length requests and concise genres such as poetry take precedence.'
-    : 'Follow the audience paragraph and scene-depth guidance. Give every chapter a complete scene, without summarizing the remaining plot.';
+  const voice = Object.hasOwn(guidance, audience)
+    ? guidance[audience as keyof typeof guidance]
+    : guidance.all_ages;
+  return (
+    voice +
+    ' ' +
+    (['young_adult_15-17', 'adult_18+'].includes(audience)
+      ? 'For prose fiction, aim for approximately 1,500-2,000 words per chapter with developed scenes, dialogue and reflection. Give each chapter the same depth it would receive when written individually. Do not compress later chapters to fit a single response. Explicit author length requests and concise genres such as poetry take precedence.'
+      : 'Give every chapter a complete scene, without summarizing the remaining plot.')
+  );
 }
 
 export const wholeStorySchema = {

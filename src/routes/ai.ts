@@ -1,3 +1,4 @@
+import { narrativeLengthGuidance } from '@/services/story-text-policy.js';
 import {
   loadBiographerSnapshot,
   approvedOutline,
@@ -19,7 +20,13 @@ import { Storage } from '@google-cloud/storage';
 import { storyGuideRouter } from './story-guide.js';
 import { storyPreferencesSchema } from '@/services/story-guide-contract.js';
 import { Router } from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import {
+  inspectWordlessArt,
+  IllustrationReviewError,
+  imageDigest,
+  previousIllustration,
+  WORDLESS_RULE,
+} from '@/services/wordless-art.js';
 import { z } from 'zod';
 import {
   validateImageRequest,
@@ -443,23 +450,14 @@ router.post('/text/outline', async (req, res) => {
       chapterCount,
       characters: prepareCharactersForPrompt(storyContext.characters),
       bookTitle: storyContext.story.title,
-      storyDescription:
-        storyContext.story.plotDescription ||
-        storyContext.story.synopsis ||
-        'No description provided',
-      description: storyContext.story.plotDescription || 'No specific plot description provided.',
-      synopsis: storyContext.story.synopsis || '',
+      description: storyContext.story.plotDescription ?? '',
+      synopsis:
+        storyContext.story.synopsis === storyContext.story.plotDescription
+          ? ''
+          : (storyContext.story.synopsis ?? ''),
       additionalRequests: storyContext.story.additionalRequests || '',
       graphicalStyle: storyContext.story.graphicalStyle || 'colorful and vibrant illustration',
       literaryPersonaGuidance: personaGuidance,
-      // Placeholder values for template completion
-      bookCoverPrompt: 'A book cover prompt will be generated',
-      bookBackCoverPrompt: 'A back cover prompt will be generated',
-      synopses: 'Story synopsis will be generated',
-      chapterNumber: '1',
-      chapterPhotoPrompt: 'Chapter illustration prompt will be generated',
-      chapterTitle: 'Chapter title will be generated',
-      chapterSynopses: 'Chapter synopsis will be generated',
     };
 
     const { systemInstruction, userPrompt: finalPrompt } = PromptService.buildParts(
@@ -1248,6 +1246,7 @@ router.post('/text/chapter/:chapterNumber', async (req, res) => {
       language: getLanguageName(storyContext.story.storyLanguage),
       chapterCount: chapterCount?.toString() || '10',
       hookInstruction: hookInstruction,
+      lengthGuidance: narrativeLengthGuidance(storyContext.story.targetAudience ?? 'all_ages'),
       literaryPersonaGuidance: personaGuidance,
     };
 
@@ -1619,7 +1618,7 @@ router.post('/image', async (req, res) => {
     }
 
     // Assemble up to five reference images (JPEG only), prioritizing character photo references,
-    // then falling back to existing cover/previous-chapter references when capacity remains.
+    // then verified wordless artwork from this run only.
     currentStep = 'collecting_references';
     const referenceImages: Array<{
       buffer: Buffer;
@@ -1629,6 +1628,7 @@ router.post('/image', async (req, res) => {
     }> = [];
     const seenReferenceFiles = new Set<string>();
     const MAX_REFERENCE_IMAGES = 5;
+    let visibleCast = '';
     try {
       const storyRecord = await storyService.getStory(storyId, { includeCoverReferences: true });
       const storage = getStorageService();
@@ -1667,7 +1667,12 @@ router.post('/image', async (req, res) => {
         }
       };
 
-      const addRef = async (uri: string | null | undefined, source: string, label?: string) => {
+      const addRef = async (
+        uri: string | null | undefined,
+        source: string,
+        label?: string,
+        digest?: string,
+      ) => {
         if (!uri) return;
         if (referenceImages.length >= MAX_REFERENCE_IMAGES) return;
         const filename = getSupportedGcsObjectPath(uri);
@@ -1677,6 +1682,7 @@ router.post('/image', async (req, res) => {
         if (!lower.endsWith('.jpg') && !lower.endsWith('.jpeg')) return;
         try {
           const buf = await storage.downloadFileAsBuffer(filename);
+          if (digest && imageDigest(buf) !== digest) return;
           referenceImages.push({
             buffer: buf,
             mimeType: 'image/jpeg',
@@ -1800,13 +1806,22 @@ router.post('/image', async (req, res) => {
               .filter((c) => isValidCharacterId(c.characterId))
               .map((c) => [c.name, c.characterId as string] as const),
           );
+          visibleCast = uniqueNames
+            .map((name) => {
+              const c = nameToCharacter.get(name);
+              return c?.physicalDescription ? name + ' — ' + c.physicalDescription : '';
+            })
+            .filter(Boolean)
+            .join('\n');
           const candidateIds = uniqueNames
             .map((name) => nameToCharacter.get(name)?.characterId || storyNameToId.get(name))
             .filter(isValidCharacterId);
           const uniqueIds = Array.from(new Set(candidateIds));
 
           if (uniqueIds.length > 0) {
-            const charactersWithPhotos = await characterService.getCharactersByIds(uniqueIds);
+            const charactersWithPhotos = await characterService.getCharactersByIds(
+              uniqueIds.slice(0, 4),
+            );
             for (const character of charactersWithPhotos) {
               await addRef(
                 character.photoGcsUri || character.photoUrl,
@@ -1833,7 +1848,7 @@ router.post('/image', async (req, res) => {
 
       // Cover-relevant user photos: original input photos that the structure
       // step flagged as relevant for the cover. Applied only to cover images;
-      // chapters rely on the cover + previous-chapter images for continuity.
+      // chapters rely on scene identities and verified previous art.
       for (const uri of coverRefs) {
         if (referenceImages.length >= MAX_REFERENCE_IMAGES) break;
         if (typeof uri !== 'string' || uri.startsWith(privatePrefix)) continue;
@@ -1844,52 +1859,35 @@ router.post('/image', async (req, res) => {
         );
       }
 
-      // Secondary preference: existing cover/back/previous chapter references
-      if (storyRecord) {
-        if (imageType === 'back_cover') {
+      // Covers contain lettering, even when the chapter prompt itself is wordless.
+      if (
+        imageType === 'chapter' &&
+        chapterNumber &&
+        chapterNumber > 1 &&
+        referenceImages.length < MAX_REFERENCE_IMAGES
+      ) {
+        const previous = chapterNumber - 1;
+        const current = await runsService.getStepResult(
+          runId,
+          'generate_image_chapter_' + chapterNumber,
+        );
+        const prior = previousIllustration(
+          await runsService.getStepResult(runId, 'generate_image_chapter_' + previous),
+          previous,
+        );
+        if (
+          prior &&
+          !current &&
+          getSupportedGcsObjectPath(prior.imageUrl)?.startsWith(
+            storyId + '/images/chapter_' + previous + '_',
+          )
+        ) {
           await addRef(
-            storyRecord.coverUri as string | undefined,
-            'cover',
-            'Front cover of this book - match its art style and palette',
+            prior.imageUrl,
+            'chapter_' + previous,
+            'Prior wordless scene: match the medium, palette and recurring characters only. Ignore any marks, staging and scene-specific props.',
+            prior.wordlessSha256,
           );
-        } else if (imageType === 'chapter') {
-          // Front cover first
-          await addRef(
-            storyRecord.coverUri as string | undefined,
-            'cover',
-            'Front cover of this book - match its art style, palette and character designs',
-          );
-          // Previous chapter image
-          if (typeof chapterNumber === 'number' && chapterNumber > 1) {
-            try {
-              // Query latest version of previous chapter
-              const db = (await import('@/db/connection.js')).getDatabase();
-              const { chapters } = await import('@/db/schema/index.js');
-              const prev = await db
-                .select({ imageUri: chapters.imageUri, version: chapters.version })
-                .from(chapters)
-                .where(
-                  and(eq(chapters.storyId, storyId), eq(chapters.chapterNumber, chapterNumber - 1)),
-                )
-                .orderBy(desc(chapters.version))
-                .limit(1);
-              const prevUri = prev[0]?.imageUri as string | undefined;
-              await addRef(
-                prevUri,
-                `chapter_${chapterNumber - 1}`,
-                'Previous chapter illustration - match style only, not the composition',
-              );
-            } catch (dbErr) {
-              logger.warn('Failed to fetch previous chapter image for reference', {
-                imageRequestId,
-                storyId,
-                chapterNumber,
-                ...(!privateImage && {
-                  error: dbErr instanceof Error ? dbErr.message : String(dbErr),
-                }),
-              });
-            }
-          }
         }
       }
     } catch (refCollectErr) {
@@ -1902,15 +1900,23 @@ router.post('/image', async (req, res) => {
     // Helper function to attempt image generation with in-process transient retry.
     // Uses withRetry for quick retries (2 attempts, 5s delay) on transient errors
     // (timeouts, 5xx, network issues, IMAGE_OTHER). Safety blocks short-circuit immediately.
-    const attemptImageGeneration = async (promptToUse: string): Promise<Buffer> => {
+    const attemptImageGeneration = async (
+      promptToUse: string,
+      safetyRetry = false,
+    ): Promise<Buffer> => {
       const { withRetry } = await import('@/shared/retry-utils.js');
       const graphicalStyle = storyContext.story.graphicalStyle;
       const promptParts = await PromptService.buildImageGenerationPrompt(
         imageType ?? 'chapter',
         {
-          bookTitle: storyContext.story.title,
-          promptText: promptToUse,
-          customInstructions,
+          bookTitle: imageType === 'front_cover' ? storyContext.story.title : '',
+          promptText:
+            promptToUse +
+            (!safetyRetry && visibleCast
+              ? '\nVisible cast (stable appearance only, scene-specific changes take precedence):\n' +
+                visibleCast
+              : ''),
+          customInstructions: safetyRetry ? '' : customInstructions,
         },
         graphicalStyle,
       );
@@ -1929,13 +1935,16 @@ router.post('/image', async (req, res) => {
             ...(imageWidth && { width: imageWidth }),
             ...(imageHeight && { height: imageHeight }),
             ...(style && { style }),
-            customInstructions,
+            customInstructions: safetyRetry ? '' : customInstructions,
             ...(privateImage ? { privateContent: true } : {}),
-            systemPrompt: promptParts.systemPrompt,
-            bookTitle: storyContext.story.title,
+            systemPrompt:
+              imageType === 'front_cover'
+                ? promptParts.systemPrompt
+                : promptParts.systemPrompt + '\n' + WORDLESS_RULE,
+            ...(imageType === 'front_cover' && { bookTitle: storyContext.story.title }),
             ...(graphicalStyle && { graphicalStyle }),
             ...(imageType && { imageType }),
-            ...(referenceImages.length > 0 && { referenceImages }),
+            ...(!safetyRetry && referenceImages.length > 0 && { referenceImages }),
           });
         },
         {
@@ -2013,7 +2022,9 @@ router.post('/image', async (req, res) => {
           ...(privateImage ? { privateContent: true } : {}),
           ...(typeof chapterNumber === 'number' ? { chapterNumber } : {}),
           ...(imageType ? { imageType } : {}),
-          ...(storyContext.story.title ? { bookTitle: storyContext.story.title } : {}),
+          ...(imageType === 'front_cover' && storyContext.story.title
+            ? { bookTitle: storyContext.story.title }
+            : {}),
           ...(storyContext.story.graphicalStyle
             ? { graphicalStyle: storyContext.story.graphicalStyle }
             : {}),
@@ -2023,7 +2034,8 @@ router.post('/image', async (req, res) => {
           originalPrompt: prompt,
           safetyError: effectiveError,
           context: safetyContext,
-          attemptImageGeneration,
+          // Never reintroduce raw instructions or assets into a sanitized scene.
+          attemptImageGeneration: (scene) => attemptImageGeneration(scene, true),
         });
 
         imageBuffer = safetyResult.imageBuffer;
@@ -2065,6 +2077,33 @@ router.post('/image', async (req, res) => {
       });
     }
 
+    currentStep = 'checking_lettering';
+    let wordlessSha256: string | undefined;
+    // Legacy callers may supply a chapter number without an imageType.
+    const reviewSlot = imageType ?? (chapterNumber ? 'chapter' : undefined);
+    if (reviewSlot === 'chapter' || reviewSlot === 'back_cover') {
+      try {
+        wordlessSha256 = await inspectWordlessArt(imageBuffer, imageContext, reviewSlot);
+      } catch (error) {
+        if (!(error instanceof IllustrationReviewError)) throw error;
+        if (imageType === 'chapter')
+          await runsService.storeStepResult(runId, 'generate_image_chapter_' + chapterNumber, {
+            status: 'failed',
+            result: { chapterNumber, code: error.code },
+          });
+        logger.warn('Illustration rejected before upload', {
+          imageRequestId,
+          runId,
+          imageType,
+          chapterNumber,
+          code: error.code,
+        });
+        res
+          .status(error.code === 'ILLUSTRATION_LETTERING' ? 422 : 503)
+          .json({ success: false, code: error.code, retryable: true });
+        return;
+      }
+    }
     currentStep = 'preparing_upload';
     const filename = generateImageFilename({
       storyId,
@@ -2117,6 +2156,7 @@ router.post('/image', async (req, res) => {
         imageUrl,
         filename,
         reconciliationStatus: 'uploaded',
+        ...(wordlessSha256 && { wordlessSha256 }),
       },
     });
 

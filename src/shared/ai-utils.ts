@@ -151,10 +151,10 @@ export async function handleAIResponse(
 export function getAIModelConfig(modelType: 'outline' | 'chapter' | 'image' = 'outline') {
   // Unified on google-genai environment variables; legacy Vertex variables removed.
   const defaultTextModel = process.env.GOOGLE_GENAI_MODEL || 'gemini-4-hydrogen';
-  let defaultImageModel = process.env.GOOGLE_GENAI_IMAGE_MODEL || 'gemini-nano-banana-2.1';
+  let defaultImageModel = process.env.GOOGLE_GENAI_IMAGE_MODEL || 'gemini-nano-banana-3';
   if (defaultImageModel.startsWith('imagen-')) {
     // Silent remap; upstream code logs during provider initialization
-    defaultImageModel = 'gemini-nano-banana-2.1';
+    defaultImageModel = 'gemini-nano-banana-3';
   }
   const configs = {
     outline: {

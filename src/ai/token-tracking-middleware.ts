@@ -359,8 +359,13 @@ export class ImageGenerationMiddleware implements IImageGenerationService {
 
       // Prefer real API usage; fall back to estimates when unavailable
       const inputTokens =
-        realUsage?.input_tokens ?? geminiUsage?.inputTokens ?? Math.ceil(prompt.length / 4);
-      const outputTokens = realUsage?.output_tokens ?? geminiUsage?.outputTokens ?? 1000; // 1000 is the legacy estimate
+        realUsage?.input_tokens ??
+        geminiUsage?.inputTokens ??
+        Math.ceil((prompt.length + (options?.systemPrompt?.length ?? 0)) / 4);
+      const outputTokens =
+        realUsage?.output_tokens ??
+        geminiUsage?.outputTokens ??
+        (this.determineModel(options) === 'gemini-nano-banana-3' ? 1680 : 1000);
       const usageSource = realUsage || geminiUsage?.outputTokens !== undefined ? 'api' : 'estimate';
 
       // Sanitize options (remove raw buffers from reference images before persisting)
@@ -383,6 +388,8 @@ export class ImageGenerationMiddleware implements IImageGenerationService {
         inputPromptJson: {
           ...(options?.privateContent ? { promptLength: prompt.length } : { prompt }),
           options: sanitizedOptions,
+          usageSource,
+          thinkingTokens: geminiUsage?.thinkingTokens ?? 0,
           timestamp: new Date().toISOString(),
           processingTimeMs,
           imageSizeBytes: result.length,
@@ -480,8 +487,12 @@ export class ImageGenerationMiddleware implements IImageGenerationService {
       const inputTokens =
         realEditUsage?.input_tokens ??
         geminiUsage?.inputTokens ??
-        Math.ceil(prompt.length / 4) + Math.ceil(originalImage.length / 1000);
-      const outputTokens = realEditUsage?.output_tokens ?? geminiUsage?.outputTokens ?? 1500; // 1500 is the legacy estimate
+        Math.ceil((prompt.length + (options?.systemPrompt?.length ?? 0)) / 4) +
+          Math.ceil(originalImage.length / 1000);
+      const outputTokens =
+        realEditUsage?.output_tokens ??
+        geminiUsage?.outputTokens ??
+        (this.determineModel(options) === 'gemini-nano-banana-3' ? 1680 : 1500);
       const editUsageSource =
         realEditUsage || geminiUsage?.outputTokens !== undefined ? 'api' : 'estimate';
 
@@ -505,6 +516,8 @@ export class ImageGenerationMiddleware implements IImageGenerationService {
         inputPromptJson: {
           ...(options?.privateContent ? { promptLength: prompt.length } : { prompt }),
           options: sanitizedOptions,
+          usageSource: editUsageSource,
+          thinkingTokens: geminiUsage?.thinkingTokens ?? 0,
           originalImageSize: originalImage.length,
           timestamp: new Date().toISOString(),
           processingTimeMs,
@@ -557,7 +570,7 @@ export class ImageGenerationMiddleware implements IImageGenerationService {
         'gpt-image-2.5-flare'
       );
     } else if (provider === 'google-genai') {
-      return process.env.GOOGLE_GENAI_IMAGE_MODEL || 'gemini-nano-banana-2.1';
+      return process.env.GOOGLE_GENAI_IMAGE_MODEL || 'gemini-nano-banana-3';
     }
 
     return 'unknown';

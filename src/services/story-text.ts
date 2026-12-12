@@ -26,6 +26,7 @@ import {
 import { saveTextCheckpoint, loadTextCheckpoint } from './story-text-checkpoint.js';
 import {
   selectStoryTextMode,
+  chapterHistory,
   narrativeLengthGuidance,
   wholeStorySchema,
   validateWholeStory,
@@ -188,6 +189,16 @@ export class StoryTextService {
       chapterCount: String(outline.chapters.length),
     };
     const roster = prepareCharactersForPrompt(context.characters);
+    // Do not pay to send art direction, reference IDs or cover briefs to the prose writer.
+    const narrative = JSON.stringify({
+      title: context.story.title,
+      synopsis: outline.synopses,
+      chapters: outline.chapters.map(({ chapterNumber, chapterTitle, chapterSynopses }) => ({
+        chapterNumber,
+        chapterTitle,
+        chapterSynopses,
+      })),
+    });
     const prompts = outline.chapters.map((chapter) => {
       const parts = PromptService.buildParts(template, {
         ...shared,
@@ -202,18 +213,18 @@ export class StoryTextService {
       });
       return {
         ...parts,
-        userPrompt: `<story_outline>${JSON.stringify(outline)}</story_outline>\n<characters>${roster}</characters>\n${parts.userPrompt}`,
+        userPrompt: `<story_outline>${narrative}</story_outline>\n<characters>${roster}</characters>\n${parts.userPrompt}`,
       };
     });
     const wholeTemplate = await PromptService.loadPrompt('en-US', 'text-whole-story');
     const wholePrompt = PromptService.buildParts(wholeTemplate, {
       ...shared,
-      outline: JSON.stringify(outline),
+      outline: narrative,
       characters: roster,
     });
     const state: State = {
       version: 1,
-      promptVersion: 'hydrogen-v2',
+      promptVersion: 'hydrogen-v3',
       mode,
       originalMode: mode,
       wholeBudget: env.STORY_WHOLE_MAX_OUTPUT_TOKENS,
@@ -306,15 +317,16 @@ export class StoryTextService {
         const prompt =
           state.mode === 'whole_story' ? state.wholePrompt : state.prompts[chapterNumber - 1];
         if (!prompt) throw new Error('Chapter prompt unavailable');
-        const history = state.drafts
-          .filter((chapter) => chapter.chapterNumber < chapterNumber)
-          .sort((a, b) => a.chapterNumber - b.chapterNumber)
-          .map((chapter) => `Chapter ${chapter.chapterNumber}\n${chapter.htmlContent}`)
-          .join('\n\n');
+        const history = chapterHistory(
+          state.drafts
+            .filter((chapter) => chapter.chapterNumber < chapterNumber)
+            .sort((a, b) => a.chapterNumber - b.chapterNumber),
+          state.promptVersion === 'hydrogen-v3',
+        );
         const request = await service.prepareRequest(
           prompt.userPrompt.replace(
             '__SAVED_CHAPTER_HISTORY__',
-            history || 'This is the first chapter.',
+            () => history || 'This is the first chapter.',
           ),
           {
             systemInstruction: prompt.systemInstruction,
@@ -477,6 +489,7 @@ export class StoryTextService {
       outputTokens: usage.outputTokens,
       cachedInputTokens: usage.cachedInputTokens ?? 0,
       inputPromptJson: {
+        promptVersion: state.promptVersion,
         operation: state.mode === 'whole_story' ? 'whole_story_writing' : 'chapter_writing',
         runId,
         segment,

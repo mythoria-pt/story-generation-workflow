@@ -3,6 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const mockGetRun = jest.fn();
+const mockStep = jest.fn();
 const mockUpdateRun = jest.fn();
 const mockStoreStepResult = jest.fn();
 const mockUpdateChapterImage = jest.fn();
@@ -30,6 +31,7 @@ jest.mock('@/services/runs.js', () => ({
   RunStoryConflictError: class extends Error {},
   RunsService: jest.fn(() => ({
     getRun: mockGetRun,
+    getStepResult: mockStep,
     updateRun: mockUpdateRun,
     storeStepResult: mockStoreStepResult,
   })),
@@ -74,6 +76,15 @@ describe('POST /internal/runs/:runId/image', () => {
 
   it('persists a chapter image only against the exact chapter identity', async () => {
     mockUpdateChapterImage.mockResolvedValue({ id: chapterId, version: 2 });
+    mockStep.mockResolvedValue({
+      status: 'running',
+      detailJson: {
+        chapterId,
+        chapterVersion: 2,
+        imageUrl: 'https://storage.googleapis.com/example/chapter.jpg',
+        wordlessSha256: 'c'.repeat(64),
+      },
+    });
 
     const response = await request(app).post(`/internal/runs/${runId}/image`).send({
       chapterNumber: 1,
@@ -92,7 +103,10 @@ describe('POST /internal/runs/:runId/image', () => {
     expect(mockStoreStepResult).toHaveBeenCalledWith(
       runId,
       'generate_image_chapter_1',
-      expect.objectContaining({ status: 'completed' }),
+      expect.objectContaining({
+        status: 'completed',
+        result: expect.objectContaining({ wordlessSha256: 'c'.repeat(64) }),
+      }),
     );
   });
 

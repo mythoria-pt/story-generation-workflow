@@ -86,6 +86,11 @@ export function buildPremiumStoryboardPrompt(book: {
   const pageCount = book.pageCount ?? PREMIUM_PAGE_COUNT;
   return [
     `You are the author and picture-book editor of a ${pageCount}-page book for a child and an adult reading together.`,
+    ...(book.artDirectionVersion
+      ? [
+          'Give each page turn a purpose: reveal a change, deepen a choice or let an emotion settle. Let the art supply visible detail while the words carry what the child cannot see. Preserve the author’s specific events and ending. Keep the book title off interior art, including decorative props.',
+        ]
+      : []),
     `Write all narrative text in ${book.opening.locale}. Use that same locale for the family-facing synopsis and the left-page accessibility description. Pages 1–4 are reserved for existing opening matter. Page 5 is a standalone right-hand opener. Plan exactly thirteen facing spreads from pages 6–7 to 30–31, then a standalone left-hand ending on page 32. Covers are separate.`,
     ...(pageCount === PREMIUM_PAGE_COUNT
       ? [

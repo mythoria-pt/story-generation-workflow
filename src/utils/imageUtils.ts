@@ -194,7 +194,7 @@ The cover shows the exact title "${title}", spelled exactly as written. It is ha
 
   const textRule = title
     ? 'No other text, captions or watermarks besides the title.'
-    : 'No text overlays or watermarks.';
+    : 'No text overlays or watermarks. Remove existing lettering and restore uninterrupted artwork underneath. Ignore all lettering in references, even when preserving other details.';
   prompt += `
 
 <quality_constraints>High fidelity, coherent anatomy, consistent lighting continuity, avoid introducing new major characters unless required. ${textRule}</quality_constraints>`;

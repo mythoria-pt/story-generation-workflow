@@ -8,7 +8,7 @@ This guide consolidates how Story Generation Workflow talks to Google GenAI and 
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Runtime selection | `TEXT_PROVIDER` and `IMAGE_PROVIDER` environment variables toggle Google GenAI or OpenAI at runtime. The AI gateway (`src/ai/gateway.ts`) lazily instantiates providers and injects token tracking middleware.                                                                                                      |
 | Image analysis    | The vision-language model used to analyse input images is selected by `IMAGE_ANALYZER_PROVIDER` (fallback `IMAGE_PROVIDER`, then `google-genai`) via `getImageAnalysisTextService` in `src/ai/gateway-with-tracking.ts`. OpenAI has no multimodal support yet, so an `openai` selection falls back to google-genai. |
-| Models in use     | Google text and multimodal analysis use Gemini 4 Hydrogen. Google image generation and editing default to Nano Banana 2.1. Audiobook TTS defaults to Gemini `gemini-3.8-flash-tts` (`TTS_PROVIDER=google-genai`); OpenAI `gpt-4o-mini-tts` is the alternative provider. See `docs/audio-narration-system.md`.       |
+| Models in use     | Google text and multimodal analysis use Gemini 4 Hydrogen. Google image generation and editing default to Nano Banana 3. Audiobook TTS defaults to Gemini `gemini-3.8-flash-tts` (`TTS_PROVIDER=google-genai`); OpenAI `gpt-4o-mini-tts` is the alternative provider. See `docs/audio-narration-system.md`.         |
 | Context + state   | Prompt sessions are keyed by `<storyId>:<runId>`; `/ai/text/context/clear` must be called when workflows finish to avoid stale context bleed.                                                                                                                                                                       |
 | Token telemetry   | Each AI call records an entry in `token_usage_tracking` with `action` (`outline`, `chapter`, `image`, `prompt_rewrite`, etc.) so we can budget costs or debug spikes.                                                                                                                                               |
 
@@ -24,24 +24,13 @@ Google image generation and editing use the `interactions.create` API. The defau
 
 ## Prompt templates
 
-All templates live under `src/prompts/` and are rendered via `PromptService`. Key expectations:
+See the [model release guide and prompt audit](ai-upgrade.md). Templates live under `src/prompts/`. The services also supply runtime instructions, schemas, history and media.
 
-### Chapter illustrations (`src/prompts/images/chapter.json`)
+### Illustration and outline contracts
 
-- Condensed (~120 words) XML-style structure containing `<task>`, `<scene>`, `<reference_images>`, `<negative_prompt>`.
-- `{{#customInstructions}}` block injects user-provided guidance when present; removed entirely when empty so we never emit blank tags.
-- Negative prompts cover text artifacts, watermarks, distorted anatomy, and blurry renders.
-
-### Covers (`front_cover.json` & `back_cover.json`)
-
-- Explicit `⚠️ IMPORTANT` instruction forbids rendering a physical book, spine, or 3D mock-up; we only want the flat artwork.
-- Require leaving safe space for typography and aligning palettes between front/back when both prompts run in one workflow.
-- Negative prompts also reject ISBN/barcode overlays and stray text.
-
-### Outline + character briefs (`src/prompts/en-US/text-outline.json`)
-
-- `<character_consistency_rules>` mandates every illustration prompt include age, hair, eye color, clothing, and distinctive features for each visible character. Examples show acceptable phrasing.
-- `<prompt_structure_guidelines>` forces a four-part description (setting, characters, action, mood) to stabilize scene composition.
+- Outline prompts request stable character identities, coherent narrative beats and one concrete scene per chapter. The writer receives narrative fields separately from art direction.
+- The front cover carries the exact title. Chapters and back artwork omit the title field and the finished front image. Only a verified prior chapter from the current run may supply generated continuity art.
+- Omit empty custom guidance. Inspect standard interior and back artwork for lettering before storage, including edits.
 
 ### Image analysis + structuring (`src/prompts/image-analysis.json`, `src/prompts/en-US/text-structure.json`)
 

@@ -1,3 +1,4 @@
+import { inspectWordlessArt } from '@/services/wordless-art.js';
 /**
  * Image Edit Worker
  * Processes async image editing jobs by calling existing image-edit functionality
@@ -570,6 +571,7 @@ async function processBackCoverEdit(
   }
 
   // 6. Upload new image to storage
+  await inspectWordlessArt(imageBuffer, aiContext, 'back_cover');
   const newImageUrl = await storageService.uploadFile(
     newBackcoverFilename,
     imageBuffer,
@@ -757,6 +759,7 @@ async function processChapterImageEdit(
   }
 
   // 7. Upload new image to storage
+  await inspectWordlessArt(imageBuffer, aiContext, 'chapter');
   const newImageUrl = await storageService.uploadFile(newImageFilename, imageBuffer, 'image/jpeg');
 
   logger.info('Chapter image edit completed', {

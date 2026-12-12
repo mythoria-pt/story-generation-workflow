@@ -31,16 +31,17 @@ export interface GeminiImageUsage {
   inputTokens?: number;
   outputTokens?: number;
   imageOutputTokens?: number;
+  thinkingTokens?: number;
   imageSize?: string;
 }
 
 /** Gemini image models accept up to 14 input images per request. */
 export const MAX_GEMINI_REFERENCE_IMAGES = 14;
 
-const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3';
 
 const REFERENCE_USAGE_INSTRUCTION =
-  'Use the labelled reference images above to keep every character and style identity exactly as shown (face, hair, skin tone, outfit, proportions, art style, palette). Compose a new scene as described below; do not copy the composition of any reference.';
+  'Use each labelled reference only for its stated purpose. Preserve recurring identities, pose them for this scene and use the requested artistic medium. Ignore lettering in references.';
 
 const EDIT_USAGE_INSTRUCTION =
   'The first image is the one to edit. Apply only the change described below and keep everything else in it exactly the same. Use the other labelled images only to keep identities and style consistent.';
@@ -143,6 +144,7 @@ export class GoogleGenAIImageService implements IImageGenerationService {
 
         const response = await client.interactions.create({
           model,
+          store: false,
           input,
           ...(options?.systemPrompt && { system_instruction: options.systemPrompt }),
           response_format: {
@@ -314,6 +316,7 @@ export class GoogleGenAIImageService implements IImageGenerationService {
 
         const response = await client.interactions.create({
           model,
+          store: false,
           input,
           ...(options?.systemPrompt && { system_instruction: options.systemPrompt }),
           response_format: {
@@ -440,9 +443,12 @@ export class GoogleGenAIImageService implements IImageGenerationService {
       | null
       | undefined;
     if (!u) return buffer;
-    const imageOutputTokens = u.output_tokens_by_modality
-      ?.filter((m) => m.modality === 'image')
-      .reduce((sum, m) => sum + (m.tokens ?? 0), 0);
+    const imageParts = u.output_tokens_by_modality?.filter(
+      (m) => m.modality?.toLowerCase() === 'image' && m.tokens !== undefined,
+    );
+    const imageOutputTokens = imageParts?.length
+      ? imageParts.reduce((sum, m) => sum + (m.tokens ?? 0), 0)
+      : undefined;
     const augmented = buffer as Buffer & { __geminiUsage?: GeminiImageUsage };
     augmented.__geminiUsage = {
       ...(u.total_input_tokens !== undefined && { inputTokens: u.total_input_tokens }),
@@ -450,6 +456,7 @@ export class GoogleGenAIImageService implements IImageGenerationService {
         // Thinking tokens are billed at the output rate
         outputTokens: u.total_output_tokens + (u.total_thought_tokens ?? 0),
       }),
+      ...(u.total_thought_tokens !== undefined && { thinkingTokens: u.total_thought_tokens }),
       ...(imageOutputTokens !== undefined && { imageOutputTokens }),
       ...(this.supportsImageSize(model) && { imageSize: '2K' }),
     };

@@ -1,6 +1,6 @@
 # Hydrogen story generation
 
-Gemini text generation uses only `gemini-4-hydrogen`, with `@google/genai` and explicit Developer API `v1beta`. Image generation remains Nano Banana 2.1 and synthesis remains Gemini 3.8 Flash TTS. Narration direction and other Gemini text/vision helpers use Hydrogen. Older Gemini text request branches and explicit context caching have been removed. Historical model pricing entries remain accounting data.
+Gemini text generation uses only `gemini-4-hydrogen`, with `@google/genai` and explicit Developer API `v1beta`. Image generation defaults to Nano Banana 3 and synthesis remains Gemini 3.8 Flash TTS. Narration direction and other Gemini text/vision helpers use Hydrogen. Older Gemini text request branches and explicit context caching have been removed. Historical model pricing entries remain accounting data.
 
 ## Routing and configuration
 
@@ -20,7 +20,7 @@ A database session advisory lock prevents concurrent advancement of a run. The l
 
 Whole-story output is schema-constrained JSON with ordered `chapterNumber`/`htmlContent` entries. Exact chapter count, nonempty paragraphs, allowed HTML and existing baby/preschool paragraph limits are checked before persistence. Invalid or truncated final output switches once to sequential Hydrogen generation. Safety blocks remain blocked and are not switched to another story mode. Infrastructure failures are not treated as invalid prose.
 
-Sequential requests include the outline, roster and every preceding completed chapter from the same run. Missing history fails explicitly; the service never substitutes an older generation's chapters or silently truncates context. Each new chapter is a new turn. A continuation token only resumes the current unfinished chapter.
+Sequential requests require all preceding chapters from the current run. Missing history fails explicitly. New hydrogen-v3 checkpoints use the narrative outline, the two most recent chapters and excerpts of longer earlier chapters. Legacy checkpoints keep full history. See the [prompt audit](ai-upgrade.md). Each new chapter is a new turn. A continuation token only resumes the current unfinished chapter.
 
 Preallocated chapter IDs live in the checkpoint before core database inserts. Conflict-safe persistence and same-run workflow step receipts recover a crash between the two databases without creating another version. Existing `write_chapter_N` records, progress, chapter image ordering and successful run identity remain in use. Whole-story chapters are all committed before chapter images start.
 

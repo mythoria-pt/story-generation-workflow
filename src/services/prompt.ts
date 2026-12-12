@@ -118,34 +118,18 @@ export class PromptService {
    * Process a prompt template by replacing variables
    */
   static processPrompt(template: string, variables: Record<string, unknown>): string {
-    let processedTemplate = template;
-
-    // Replace template variables (e.g., {{variableName}})
-    for (const [key, value] of Object.entries(variables)) {
-      const placeholder = `{{${key}}}`;
-      const replacement = String(value ?? '');
-      // Replacer function so `$&`, `$'` and `$$` in story text stay literal
-      processedTemplate = processedTemplate.replace(
-        new RegExp(placeholder, 'g'),
-        () => replacement,
-      );
-    }
-
-    // Handle conditional sections (e.g., {{#customInstructions}}...{{/customInstructions}})
-    // Process all variables for conditional logic
-    for (const [key, value] of Object.entries(variables)) {
-      const conditionalPattern = new RegExp(`\\{\\{#${key}\\}\\}(.*?)\\{\\{\\/${key}\\}\\}`, 'gs');
-
-      if (value && String(value).trim() !== '') {
-        // Replace conditional blocks with their content if value is truthy and not empty
-        processedTemplate = processedTemplate.replace(conditionalPattern, '$1');
-      } else {
-        // Remove conditional blocks if value is falsy or empty
-        processedTemplate = processedTemplate.replace(conditionalPattern, '');
-      }
-    }
-
-    return processedTemplate;
+    // Expand template structure before inserting data. Never re-evaluate author
+    // text, including dollar signs, Handlebars or conditional-looking fragments.
+    const expanded = template.replace(
+      /\{\{#(\w+)\}\}([\s\S]*?)\{\{\/\1\}\}/g,
+      (block: string, key: string, content: string) => {
+        if (!Object.hasOwn(variables, key)) return block;
+        return variables[key] && String(variables[key]).trim() ? content : '';
+      },
+    );
+    return expanded.replace(/\{\{(\w+)\}\}/g, (placeholder: string, key: string) =>
+      Object.hasOwn(variables, key) ? String(variables[key] ?? '') : placeholder,
+    );
   }
 
   /**

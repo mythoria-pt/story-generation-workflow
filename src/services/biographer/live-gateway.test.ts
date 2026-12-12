@@ -133,6 +133,43 @@ describe('Biographer live gateway protocol', () => {
     return { socket, events };
   }
 
+  it('uses the selected 4 Live model and retries a receipt with the same event ID', async () => {
+    const environment = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+    });
+    try {
+      const { socket } = await connectWhisperer();
+      try {
+        expect(mockConnect.mock.calls[0]?.[0].model).toBe('gemini-4-live');
+        const request = global.fetch as jest.Mock;
+        request.mockResolvedValueOnce({ ok: false });
+        serverEvent({
+          usageMetadata: { promptTokenCount: 23, responseTokenCount: 8 },
+          serverContent: { turnComplete: true },
+        });
+        const deliveries = () =>
+          request.mock.calls.filter(([url]) => String(url).endsWith('/usage'));
+        await waitFor(() => deliveries().length === 2);
+        const [first, retry] = deliveries().map(([, options]) => JSON.parse(options.body));
+        expect(first).toMatchObject({
+          model: 'gemini-4-live',
+          authorId,
+          projectId,
+          operation: 'interview',
+          inputTokens: 23,
+          outputTokens: 8,
+          estimated: true,
+        });
+        expect(retry).toEqual(first);
+      } finally {
+        socket.close();
+      }
+    } finally {
+      environment.restore();
+    }
+  });
+
   it.each([true, false])(
     'waits for the triggering transcript and returns accepted=%s to Gemini',
     async (accepted) => {

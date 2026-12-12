@@ -52,6 +52,8 @@ export interface TokenUsageRequest {
   imageSize?: string;
   /** Number of uncached input tokens used by reference images, when measured. */
   imageInputTokens?: number;
+  audioInputTokens?: number;
+  audioOutputTokens?: number;
   /** Output tokens that were image tokens (vs text/thinking), when the provider reports the split. */
   imageOutputTokens?: number;
   inputPromptJson: Record<string, unknown>;
@@ -66,6 +68,8 @@ export interface CostEstimation {
   imageQuality?: ImageQualityInput;
   imageSize?: string;
   imageInputTokens?: number;
+  audioInputTokens?: number;
+  audioOutputTokens?: number;
   imageOutputTokens?: number;
   /** Request time used to select dated pricing tiers; defaults to now. */
   timestamp?: Date;
@@ -88,6 +92,10 @@ export class TokenUsageTrackingService {
         estimatedCostInEuros: 0, // Will be calculated
       };
 
+      if (request.audioInputTokens !== undefined)
+        costEstimationParams.audioInputTokens = request.audioInputTokens;
+      if (request.audioOutputTokens !== undefined)
+        costEstimationParams.audioOutputTokens = request.audioOutputTokens;
       if (request.cachedInputTokens !== undefined) {
         costEstimationParams.cachedInputTokens = request.cachedInputTokens;
       }
@@ -172,7 +180,7 @@ export class TokenUsageTrackingService {
    * - OpenAI TTS:   gpt-4o-mini-tts (kept for legacy callers; not advertised)
    * - Google Text:  gemini-4-argon, gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash(-lite),
    *                 gemini-3.1-flash-lite, gemini-3.1-pro, gemini-3-pro-preview, gemini-3-flash, gemini-2.5-flash
-   * - Google Image: gemini-nano-banana-2.1, gemini-3.1-flash-lite-image, gemini-3.1-flash-image,
+   * - Google Image: gemini-nano-banana-3, gemini-nano-banana-2.1, gemini-3.1-flash-lite-image, gemini-3.1-flash-image,
    *                 gemini-3-pro-image, gemini-2.5-flash-image
    * - Google TTS:   gemini-3.8-flash-tts (current); gemini-2.5-pro-tts, gemini-2.5-flash-tts
    *                 (historic records only)
@@ -228,7 +236,19 @@ export class TokenUsageTrackingService {
       1_000_000;
 
     let totalCostUSD: number;
-    if (entry.billing === 'image-count') {
+    if (entry.billing === 'live') {
+      const audioIn = Math.min(
+        regularInputTokens - imageInputTokens,
+        estimation.audioInputTokens ?? 0,
+      );
+      const audioOut = Math.min(estimation.outputTokens, estimation.audioOutputTokens ?? 0);
+      totalCostUSD =
+        inputCostUSD +
+        (audioIn * ((tier.audioInputPer1M ?? tier.inputPer1M) - tier.inputPer1M) +
+          audioOut * (tier.audioOutputPer1M ?? tier.outputPer1M) +
+          (estimation.outputTokens - audioOut) * tier.outputPer1M) /
+          1_000_000;
+    } else if (entry.billing === 'image-count') {
       const tokensPerImage = tier.tokensPerImage ?? 1000;
       const rawImages = estimation.outputTokens / tokensPerImage;
       const imagesGenerated = Math.max(
@@ -296,7 +316,7 @@ export class TokenUsageTrackingService {
     fallback: ImageResolution,
   ): ImageResolution {
     const normalized = size?.trim().toUpperCase();
-    return normalized === '1K' || normalized === '2K' || normalized === '4K'
+    return normalized === '1K' || normalized === '2K' || normalized === '4K' || normalized === '8K'
       ? normalized
       : fallback;
   }

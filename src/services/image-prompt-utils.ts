@@ -26,13 +26,7 @@ export function refineImagePrompt(
     );
   const style = styleProvided ? '' : opts.styleHint || 'storybook illustration, soft lighting';
 
-  // Cap length to avoid provider limits
-  if (prompt.length > 600) {
-    const cut = prompt.slice(0, 600);
-    const lastPeriod = cut.lastIndexOf('.');
-    prompt = lastPeriod > 60 ? cut.slice(0, lastPeriod + 1) : cut;
-  }
-
+  // Preserve the complete scene and title. Outline instructions already budget 120 words.
   prompt = prompt.replace(/[-,;:]+$/, '').trim();
 
   return style ? `${prompt} – ${style}` : prompt;

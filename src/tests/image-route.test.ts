@@ -1,9 +1,14 @@
+import { imageDigest } from '@/services/wordless-art.js';
 import express from 'express';
 import request from 'supertest';
 import { ImageGenerationBlockedError } from '@/ai/errors.js';
 import { logger } from '@/config/logger.js';
 import { aiRouter } from '@/routes/ai.js';
 
+const mockReview = jest.fn();
+const mockStep = jest.fn();
+const mockDownload = jest.fn();
+const mockStory = jest.fn();
 const mockGetStoryContext = jest.fn();
 const mockGetPersistedChapter = jest.fn();
 const mockStoreStepResult = jest.fn();
@@ -15,7 +20,7 @@ const mockUploadFile = jest.fn();
 jest.mock('@/services/story.js', () => ({
   StoryService: jest.fn(() => ({
     getStoryContext: (...args: unknown[]) => mockGetStoryContext(...args),
-    getStory: jest.fn().mockResolvedValue(null),
+    getStory: (...args: unknown[]) => mockStory(...args),
   })),
 }));
 jest.mock('@/services/chapters.js', () => ({
@@ -26,17 +31,21 @@ jest.mock('@/services/chapters.js', () => ({
 }));
 jest.mock('@/services/runs.js', () => ({
   RunsService: jest.fn(() => ({
-    getStepResult: jest.fn().mockResolvedValue(null),
+    getStepResult: (...args: unknown[]) => mockStep(...args),
     storeStepResult: (...args: unknown[]) => mockStoreStepResult(...args),
     updateRun: (...args: unknown[]) => mockUpdateRun(...args),
   })),
 }));
 jest.mock('@/services/storage-singleton.js', () => ({
-  getStorageService: () => ({ uploadFile: (...args: unknown[]) => mockUploadFile(...args) }),
+  getStorageService: () => ({
+    downloadFileAsBuffer: (...args: unknown[]) => mockDownload(...args),
+    uploadFile: (...args: unknown[]) => mockUploadFile(...args),
+  }),
 }));
 jest.mock('@/ai/gateway-with-tracking.js', () => ({
   getAIGatewayWithTokenTracking: () => ({
     getImageService: () => ({ generate: (...args: unknown[]) => mockGenerate(...args) }),
+    getTextServiceForProvider: () => ({ complete: mockReview }),
     getTextService: () => ({ complete: (...args: unknown[]) => mockComplete(...args) }),
   }),
 }));
@@ -96,6 +105,9 @@ describe('/ai/image request diagnostics', () => {
     });
     mockGetPersistedChapter.mockResolvedValue({ id: body.chapterId, version: body.chapterVersion });
     mockUploadFile.mockResolvedValue(privateUrl);
+    mockReview.mockResolvedValue(
+      JSON.stringify({ readableWriting: false, titleLikeLettering: false, coverLayout: false }),
+    );
   });
 
   it('correlates a transient retry with a successful upload and preserves its receipt', async () => {
@@ -132,6 +144,91 @@ describe('/ai/image request diagnostics', () => {
     expect(logs).not.toContain(privateUrl);
   });
 
+  it.each(['chapter', 'back_cover'])(
+    'never forwards the finished cover or title to %s',
+    async (imageType) => {
+      mockStory.mockResolvedValue({ coverUri: 'old/cover.jpg' });
+      mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+      const res = await request(app)
+        .post('/ai/image')
+        .send({ ...body, imageType });
+      expect(res.status).toBe(200);
+      expect(mockDownload).not.toHaveBeenCalled();
+      const options = mockGenerate.mock.calls[0][1];
+      expect(options.bookTitle).toBeUndefined();
+      expect(options.systemPrompt).toContain('Ignore lettering');
+      expect(mockReview).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each(['valid', 'stale', 'unverified', 'failed', 'retry'])(
+    'uses only matching current-run artwork on chapter 2 (%s)',
+    async (mode) => {
+      mockStory.mockResolvedValue({ coverUri: 'old/cover.jpg' });
+      const bytes = Buffer.from('wordless');
+      mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+      mockStep.mockImplementation((run: string, step: string) => {
+        expect(run).toBe(body.runId);
+        if (step === 'generate_image_chapter_2' && mode === 'retry') return { status: 'failed' };
+        if (step !== 'generate_image_chapter_1') return null;
+        return {
+          status: mode === 'failed' ? 'failed' : 'completed',
+          detailJson: {
+            chapterNumber: 1,
+            imageType: 'chapter',
+            imageUrl: body.storyId + '/images/chapter_1_v001.jpg',
+            wordlessSha256: mode === 'unverified' ? undefined : imageDigest(bytes),
+          },
+        };
+      });
+      mockDownload.mockResolvedValue(mode === 'stale' ? Buffer.from('other run') : bytes);
+      const res = await request(app)
+        .post('/ai/image')
+        .send({ ...body, chapterNumber: 2 });
+      expect(res.status).toBe(200);
+      expect(res.body.image.referenceImageSources).toEqual(mode === 'valid' ? ['chapter_1'] : []);
+      expect(mockStep).toHaveBeenCalledWith(body.runId, 'generate_image_chapter_1');
+    },
+  );
+  it('rejects lettering before any upload, outside safety recovery', async () => {
+    mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+    mockReview.mockResolvedValue(
+      JSON.stringify({ readableWriting: true, titleLikeLettering: true, coverLayout: true }),
+    );
+    const res = await request(app).post('/ai/image').send(body);
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('ILLUSTRATION_LETTERING');
+    expect(mockUploadFile).not.toHaveBeenCalled();
+    expect(mockComplete).not.toHaveBeenCalled();
+  });
+  it('checks legacy numbered chapters with no explicit type before upload', async () => {
+    mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+    mockReview.mockResolvedValue(
+      JSON.stringify({ readableWriting: false, titleLikeLettering: true, coverLayout: false }),
+    );
+    const res = await request(app)
+      .post('/ai/image')
+      .send({ ...body, imageType: undefined });
+    expect(res.status).toBe(422);
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+  it('does not publish unverified artwork', async () => {
+    mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+    mockReview.mockRejectedValue(new Error('timeout'));
+    expect((await request(app).post('/ai/image').send(body)).status).toBe(503);
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+  it('leaves front-cover title instructions intact', async () => {
+    mockGenerate.mockResolvedValue(Buffer.from('jpg'));
+    expect(
+      (
+        await request(app)
+          .post('/ai/image')
+          .send({ ...body, imageType: 'front_cover' })
+      ).status,
+    ).toBe(200);
+    expect(mockGenerate.mock.calls[0][1].bookTitle).toBe(privateText);
+    expect(mockReview).not.toHaveBeenCalled();
+  });
   it('reports exhausted safety recovery without leaking private provider messages', async () => {
     mockComplete.mockResolvedValue('A neutral landscape with mountains under an empty blue sky.');
     mockGenerate.mockImplementation(async () => {
@@ -152,6 +249,12 @@ describe('/ai/image request diagnostics', () => {
     });
     expect(response.body).not.toHaveProperty('promptRewriteError');
     expect(response.body).not.toHaveProperty('fallbackError');
+    for (const [, options] of mockGenerate.mock.calls.slice(1)) {
+      expect(options.customInstructions).toBe('');
+      expect(options.referenceImages).toBeUndefined();
+      expect(options.systemPrompt).not.toContain(privateText);
+      expect(options.systemPrompt).toContain('Ignore lettering');
+    }
     expect(logger.warn).toHaveBeenCalledWith(
       'Image generation failed',
       expect.objectContaining({

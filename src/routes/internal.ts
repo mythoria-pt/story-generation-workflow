@@ -861,6 +861,7 @@ router.post('/runs/:runId/image', async (req, res) => {
 
     // Determine step name based on image type
     let stepName: string;
+    let wordlessSha256: string | undefined;
     if (imageType === 'front_cover') {
       stepName = 'generate_front_cover';
       // Update story cover URI
@@ -875,6 +876,16 @@ router.post('/runs/:runId/image', async (req, res) => {
       });
     } else if (imageType === 'chapter' && chapterNumber && chapterId && chapterVersion) {
       stepName = `generate_image_chapter_${chapterNumber}`;
+      // Carry the server-side review receipt across the workflow callback (including older workflow revisions).
+      const uploaded = (await runsService.getStepResult(runId, stepName))?.detailJson as
+        Record<string, unknown> | undefined;
+      if (
+        uploaded?.imageUrl === imageUrl &&
+        uploaded.chapterId === chapterId &&
+        uploaded.chapterVersion === chapterVersion &&
+        typeof uploaded.wordlessSha256 === 'string'
+      )
+        wordlessSha256 = uploaded.wordlessSha256;
       // Update chapter image URI
       await chaptersService.updateChapterImage(run.storyId, chapterNumber, imageUrl, {
         id: chapterId,
@@ -899,6 +910,7 @@ router.post('/runs/:runId/image', async (req, res) => {
         imageUrl,
         filename,
         metadata,
+        ...(wordlessSha256 && { wordlessSha256 }),
       },
     });
 

@@ -1,3 +1,4 @@
+import { liveUsage } from '@/services/biographer/live-usage.js';
 import { Router } from 'express';
 import {
   interviewRequest,
@@ -45,6 +46,21 @@ for (const operation of ['interview', 'proposal'] as const) {
   });
 }
 
+// Delayed receipts remain valid when admission has been disabled.
+biographerRouter.post('/usage', async (req, res) => {
+  const event = liveUsage.safeParse(req.body);
+  if (!event.success) {
+    res.status(400).json({ error: 'Invalid live usage' });
+    return;
+  }
+  try {
+    const { recordLiveUsage } = await import('@/services/biographer/record-live-usage.js');
+    await recordLiveUsage(event.data);
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ error: 'Usage unavailable' });
+  }
+});
 biographerRouter.post('/transcribe', async (req, res) => {
   if (process.env.BIOGRAPHER_ENABLED !== 'true') {
     res.status(404).json({ error: 'Not found' });

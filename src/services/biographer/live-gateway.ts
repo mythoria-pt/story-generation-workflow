@@ -1,3 +1,4 @@
+import { liveMeter, liveModel } from './live-usage.js';
 import { randomUUID } from 'crypto';
 import { createServer, type IncomingMessage } from 'http';
 import { createRequire } from 'module';
@@ -139,6 +140,8 @@ export function startBiographerLiveGateway() {
     sockets.add(socket);
     const connectedAt = performance.now();
     let session: Session | undefined;
+    let meter: ReturnType<typeof liveMeter> | undefined;
+    let receipts = Promise.resolve();
     let sessionId: string | undefined;
     let leaseId: string | undefined;
     let authenticated = false;
@@ -476,9 +479,11 @@ export function startBiographerLiveGateway() {
       if (inputFinalTimer) clearTimeout(inputFinalTimer);
       if (inputQuietTimer) clearTimeout(inputQuietTimer);
       if (goAwayTimer) clearTimeout(goAwayTimer);
+      meter?.flush();
       session?.close();
       sockets.delete(socket);
       // The browser uses lease release to detect when transcript checkpoints have drained.
+      // Billing callbacks retry independently of transcript durability.
       void queue
         .finally(async () => {
           if (!leaseId) return;
@@ -580,8 +585,30 @@ export function startBiographerLiveGateway() {
             const liveContinuation = waitingForAnswer
               ? 'The latest spoken answer may refer to the pending question or opening shown in the saved context. Wait for the author to speak before continuing.'
               : 'After a saved author answer, ask a relevant new follow-up without repeating the opening.';
+            const model = liveModel();
+            meter = liveMeter(
+              {
+                model,
+                authorId: admitted.authorId,
+                projectId: value.projectId,
+                operation: 'interview',
+              },
+              (event) => {
+                receipts = receipts.then(async () => {
+                  try {
+                    await internal('usage', event);
+                  } catch {
+                    try {
+                      await internal('usage', event);
+                    } catch {
+                      logger.warn('Live usage delivery failed', { model, eventId: event.eventId });
+                    }
+                  }
+                });
+              },
+            );
             const connection = client.live.connect({
-              model: 'gemini-3.8-live',
+              model,
               config: {
                 responseModalities: [Modality.AUDIO],
                 speechConfig: {
@@ -591,7 +618,10 @@ export function startBiographerLiveGateway() {
                 },
                 inputAudioTranscription: { languageCodes: [admitted.locale] },
                 outputAudioTranscription: { languageCodes: [admitted.locale] },
-                contextWindowCompression: { slidingWindow: {} },
+                contextWindowCompression: {
+                  triggerTokens: '25000',
+                  slidingWindow: { targetTokens: '8000' },
+                },
                 ...(whisperer && {
                   tools: [
                     {
@@ -610,6 +640,7 @@ export function startBiographerLiveGateway() {
               callbacks: {
                 onmessage: (event) => {
                   if (closed || checkpointFailed) return;
+                  meter?.observe(event);
                   if (event.serverContent?.interrupted) send({ type: 'interrupted' });
                   for (const part of event.serverContent?.modelTurn?.parts ?? []) {
                     if (

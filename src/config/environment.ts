@@ -54,6 +54,7 @@ const envSchema = z.object({
   BIOGRAPHER_STORAGE_BUCKET: z.string().min(1).optional(),
   BIOGRAPHER_INTERNAL_API_KEY: z.string().optional(),
   BIOGRAPHER_ALLOWED_ORIGINS: z.string().optional(),
+  BIOGRAPHER_LIVE_MODEL: z.enum(['gemini-3.8-live', 'gemini-4-live']).default('gemini-3.8-live'),
   BIOGRAPHER_GOOGLE_LOCATION: z.string().default('eu'),
   BIOGRAPHER_VOICE_NAME: z.string().default('Puck'),
   BIOGRAPHER_MAX_CONNECTIONS: z.coerce.number().int().positive().max(1000).default(20),
@@ -139,7 +140,7 @@ const envSchema = z.object({
   STORY_CHAPTER_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(65537).max(1048576).default(131072),
 
   GOOGLE_GENAI_MODEL: z.literal('gemini-4-hydrogen').default('gemini-4-hydrogen'),
-  GOOGLE_GENAI_IMAGE_MODEL: z.string().optional().default('gemini-nano-banana-2.1'),
+  GOOGLE_GENAI_IMAGE_MODEL: z.string().optional().default('gemini-nano-banana-3'),
   /** If set to "true", use Vertex instead of API key (advanced). */
   GOOGLE_GENAI_USE_VERTEX: z.string().optional(),
   /** Debug: force REST transport for GenAI image client. */

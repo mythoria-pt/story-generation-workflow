@@ -77,7 +77,7 @@ export async function generateStoryGuideQuestion(input: StoryGuideRequest, signa
           .nullable(),
       })
       .strict();
-    const work = service.complete(`${systemInstruction}\n\nInput data:\n${prompt}`, {
+    const work = service.complete(prompt, {
       systemInstruction,
       jsonSchema: z.toJSONSchema(output),
       maxTokens: 1600,

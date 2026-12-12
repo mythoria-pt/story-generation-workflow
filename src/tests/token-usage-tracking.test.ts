@@ -389,6 +389,47 @@ describe('TokenUsageTrackingService', () => {
       }
     });
 
+    it.each(['gemini-3.8-live', 'gemini-4-live'])(
+      'charges %s by modality without double counting transcripts',
+      (model) => {
+        const result = service['calculateCost']({
+          provider: 'google-genai',
+          model,
+          inputTokens: 1600,
+          audioInputTokens: 1000,
+          imageInputTokens: 500,
+          outputTokens: 550,
+          audioOutputTokens: 500,
+          estimatedCostInEuros: 0,
+        });
+        expect(result.estimatedCostInEuros).toBeCloseTo(
+          eur((100 * 0.75 + 1000 * 3 + 500 * 1 + 50 * 4.5 + 500 * 12) / 1e6),
+          10,
+        );
+      },
+    );
+    it.each([
+      ['1K', 1120],
+      ['2K', 1680],
+      ['4K', 3780],
+      ['8K', 11340],
+    ] as const)('prices Banana 3 %s with or without API split', (imageSize, imageTokens) => {
+      for (const split of [{}, { imageOutputTokens: imageTokens }]) {
+        const result = service['calculateCost']({
+          provider: 'google-genai',
+          model: 'gemini-nano-banana-3',
+          imageSize,
+          inputTokens: 1000,
+          outputTokens: imageTokens + 300,
+          ...split,
+          estimatedCostInEuros: 0,
+        });
+        expect(result.estimatedCostInEuros).toBeCloseTo(
+          eur((imageTokens * 30 + 1000 * 1.5 + 300 * 7.5) / 1e6),
+          10,
+        );
+      }
+    });
     describe('gemini-nano-banana-2.1', () => {
       const nano = (extra: Record<string, unknown>): number =>
         (service as any).calculateCost({

@@ -26,15 +26,40 @@ describe('private OpenAI guide calls', () => {
       ok: true,
       json: async () => ({
         id: 'response',
+        usage: {
+          input_tokens: 125,
+          output_tokens: 31,
+          input_tokens_details: { cached_tokens: 30 },
+          output_tokens_details: { reasoning_tokens: 11 },
+        },
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'PRIVATE OUTPUT' }] }],
       }),
     });
     const signal = new AbortController().signal;
+    const usageObserver = jest.fn();
     const service = new OpenAITextService({ apiKey: 'mock-key' });
-    expect(await service.complete('PRIVATE INPUT', { privateContent: true, signal })).toBe(
-      'PRIVATE OUTPUT',
+    expect(
+      await service.complete('PRIVATE INPUT', {
+        privateContent: true,
+        signal,
+        systemInstruction: 'PRIVATE SYSTEM',
+        usageObserver,
+      }),
+    ).toBe('PRIVATE OUTPUT');
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.store).toBe(false);
+    expect(body.input[0]).toMatchObject({
+      role: 'system',
+      content: [{ type: 'input_text', text: 'PRIVATE SYSTEM' }],
+    });
+    expect(usageObserver).toHaveBeenCalledWith(
+      expect.objectContaining({
+        inputTokens: 125,
+        outputTokens: 31,
+        cachedInputTokens: 30,
+        thinkingTokens: 11,
+      }),
     );
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body).store).toBe(false);
     expect(mockFetch.mock.calls[0][1].signal).toBe(signal);
     const logs = JSON.stringify([
       jest.mocked(logger.info).mock.calls,

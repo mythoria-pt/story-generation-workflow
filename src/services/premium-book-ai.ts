@@ -934,7 +934,7 @@ export async function reviewPremiumImage(
         : isReferenceSheet
           ? []
           : ['Any images after the first illustration are authoritative character references.']),
-      'Approve noLettering only if there are no letters, printed words, numbered labels, logos or watermarks.',
+      'Approve noLettering only if there are no letters, printed words, numbered labels, logos or watermarks. Check props and corners. Ignore abstract texture and the colored review guides.',
       coherenceCheck,
       isSpread
         ? 'Use the scene to identify the roles depicted. Approve consistentCharacters when each depicted recurring role with an established appearance matches its likeness in the references and guide, or when the illustration has no such roles. Scene-specific figures without an established likeness may have distinct original appearances. Check only likeness here.'

@@ -67,6 +67,14 @@ export const envManifest: EnvVarDescriptor[] = [
     note: 'Allowed browser origins for the voice WebSocket.',
   },
   {
+    name: 'BIOGRAPHER_LIVE_MODEL',
+    required: false,
+    scopes: ['dev', 'runtime', 'prod'],
+    default: 'gemini-3.8-live',
+    source: 'substitution',
+    note: 'Set to gemini-4-live after Vertex EU qualification for both services.',
+  },
+  {
     name: 'BIOGRAPHER_GOOGLE_LOCATION',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],
@@ -296,7 +304,7 @@ export const envManifest: EnvVarDescriptor[] = [
     name: 'GOOGLE_GENAI_IMAGE_MODEL',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],
-    default: 'gemini-nano-banana-2.1',
+    default: 'gemini-nano-banana-3',
     source: 'substitution',
   },
   {

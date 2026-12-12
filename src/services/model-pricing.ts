@@ -17,8 +17,8 @@
  */
 
 export type PricingProvider = 'openai' | 'google-genai';
-export type PricingKind = 'text' | 'image' | 'tts';
-export type ImageResolution = '1K' | '2K' | '4K';
+export type PricingKind = 'text' | 'image' | 'tts' | 'live';
+export type ImageResolution = '1K' | '2K' | '4K' | '8K';
 export type ImageQualityLevel = 'low' | 'medium' | 'high';
 
 /** Per-image prices by quality for square (1024x1024) and non-square (1024x1536 / 1536x1024) sizes. */
@@ -45,11 +45,13 @@ export interface LongContextPricing {
  * - `image-split`: one image per request billed per image (or per image output token when a
  *   split is known) plus text/thinking output tokens and input tokens.
  */
-export type PricingBilling = 'tokens' | 'image-count' | 'image-split';
+export type PricingBilling = 'tokens' | 'image-count' | 'image-split' | 'live';
 
 export interface PricingTier {
   /** ISO date (UTC midnight). Omitted on the base tier. */
   effectiveFrom?: string;
+  audioInputPer1M?: number;
+  audioOutputPer1M?: number;
   inputPer1M: number;
   cachedInputPer1M: number;
   /** Text / thinking / audio output rate. 0 when output tokens are not billed separately. */
@@ -114,6 +116,42 @@ const GPT_IMAGE_2_PER_IMAGE: PerImageByQuality = {
 };
 
 export const MODEL_PRICING: ModelPricing[] = [
+  // Standard Gemini API, checked 2026-12-12. https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3
+  {
+    match: ['gemini-nano-banana-3'],
+    provider: 'google-genai',
+    kind: 'image',
+    billing: 'image-split',
+    tiers: [
+      {
+        inputPer1M: 1.5,
+        cachedInputPer1M: 1.5,
+        outputPer1M: 7.5,
+        imageOutputPer1M: 30,
+        defaultResolution: '2K',
+        perImageByResolution: { '1K': 0.0336, '2K': 0.0504, '4K': 0.1134, '8K': 0.3402 },
+        tokensPerImageByResolution: { '1K': 1120, '2K': 1680, '4K': 3780, '8K': 11340 },
+      },
+    ],
+  },
+  // 2026-12-12: Vertex non-global 3.8 Live and Gemini API 4 Live. Recheck EU rates before activation.
+  // https://cloud.google.com/model-garden/pricing and https://ai.google.dev/gemini-api/docs/models/gemini-4-live
+  {
+    match: ['gemini-4-live', 'gemini-3.8-live'],
+    provider: 'google-genai',
+    kind: 'live',
+    billing: 'live',
+    tiers: [
+      {
+        inputPer1M: 0.75,
+        cachedInputPer1M: 0.75,
+        outputPer1M: 4.5,
+        imageInputPer1M: 1,
+        audioInputPer1M: 3,
+        audioOutputPer1M: 12,
+      },
+    ],
+  },
   // ---------------------------------------------------------------- OpenAI text
   // GPT-6.x: requests above 272K input tokens are billed at 2x input/cached and 1.5x output
   // for the whole request.

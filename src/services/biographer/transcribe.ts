@@ -1,3 +1,5 @@
+import { liveMeter, liveModel, type LiveUsage } from './live-usage.js';
+import { logger } from '@/config/logger.js';
 import { GoogleGenAI, Modality, type Session } from '@google/genai';
 import { z } from 'zod';
 import { biographerLocale } from './contract.js';
@@ -5,6 +7,7 @@ import { biographerLocale } from './contract.js';
 export const transcriptionRequest = z
   .object({
     locale: biographerLocale,
+    attribution: z.object({ authorId: z.uuid(), projectId: z.uuid() }).strict().optional(),
     audioPcmBase64: z
       .string()
       .min(4)
@@ -25,6 +28,13 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
     project,
     location: process.env.BIOGRAPHER_GOOGLE_LOCATION ?? 'eu',
   });
+  const model = liveModel();
+  const receipts: LiveUsage[] = [];
+  const meter = input.attribution
+    ? liveMeter({ ...input.attribution, model, operation: 'dictation' }, (event) =>
+        receipts.push(event),
+      )
+    : undefined;
   let session: Session | undefined;
   let text = '';
   let settled = false;
@@ -48,7 +58,7 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
   const timeout = setTimeout(() => finish(new Error('TRANSCRIPTION_TIMEOUT')), 85000);
   try {
     session = await client.live.connect({
-      model: 'gemini-3.8-live',
+      model,
       config: {
         responseModalities: [Modality.AUDIO],
         inputAudioTranscription: { languageCodes: [input.locale] },
@@ -58,6 +68,7 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
       },
       callbacks: {
         onmessage: (event) => {
+          meter?.observe(event);
           const transcript = event.serverContent?.inputTranscription;
           if (transcript?.text) text += transcript.text;
           if (submitted && event.serverContent?.turnComplete) finish();
@@ -88,5 +99,17 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
   } catch {
     finish(new Error('TRANSCRIPTION_UNAVAILABLE'));
   }
-  return result;
+  try {
+    return await result;
+  } finally {
+    meter?.flush();
+    for (const event of receipts) {
+      try {
+        const { recordLiveUsage } = await import('./record-live-usage.js');
+        await recordLiveUsage(event).catch(() => recordLiveUsage(event));
+      } catch {
+        logger.warn('Dictation usage delivery failed', { model, eventId: event.eventId });
+      }
+    }
+  }
 }

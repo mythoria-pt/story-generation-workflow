@@ -1,5 +1,9 @@
 import type { LiveServerMessage } from '@google/genai';
 const mockConnect = jest.fn();
+const mockReceipt = jest.fn().mockResolvedValue(undefined);
+jest.mock('./record-live-usage.js', () => ({
+  recordLiveUsage: (event: unknown) => mockReceipt(event),
+}));
 jest.mock('@google/genai', () => ({
   GoogleGenAI: jest.fn(() => ({ live: { connect: mockConnect } })),
   Modality: { AUDIO: 'AUDIO' },
@@ -40,6 +44,45 @@ describe('archived audio transcription', () => {
     expect(close).toHaveBeenCalled();
     expect(mockConnect.mock.calls[0]?.[0].model).toBe('gemini-3.8-live');
     expect(mockConnect.mock.calls[0]?.[0].config.responseModalities).toEqual(['AUDIO']);
+  });
+  it('uses the selected 4 Live model and reports only usage for attributed dictation', async () => {
+    const replacement = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+    });
+    const id = '22222222-2222-4222-8222-222222222222';
+    try {
+      mockConnect.mockImplementation(async ({ callbacks }) => ({
+        close: jest.fn(),
+        sendRealtimeInput: (part: { activityEnd?: object }) => {
+          if (part.activityEnd)
+            callbacks.onmessage({
+              serverContent: { inputTranscription: { text: 'private words' }, turnComplete: true },
+              usageMetadata: { promptTokenCount: 99, responseTokenCount: 8 },
+            });
+        },
+      }));
+      await expect(
+        transcribeRecording({
+          locale: 'pt-PT',
+          audioPcmBase64: 'AAA=',
+          attribution: { authorId: id, projectId: id },
+        }),
+      ).resolves.toEqual({ text: 'private words' });
+      expect(mockConnect.mock.calls[0][0].model).toBe('gemini-4-live');
+      expect(mockReceipt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'dictation',
+          model: 'gemini-4-live',
+          estimated: true,
+          inputTokens: 99,
+          outputTokens: 8,
+        }),
+      );
+      expect(JSON.stringify(mockReceipt.mock.calls)).not.toContain('private words');
+    } finally {
+      replacement.restore();
+    }
   });
   it('does not turn a closed incomplete recording into a completed answer', async () => {
     mockConnect.mockImplementation(async ({ callbacks }) => {

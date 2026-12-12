@@ -70,6 +70,12 @@ interface OpenAIResponseOutput {
 }
 
 interface OpenAIResponseData {
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    input_tokens_details?: { cached_tokens?: number };
+    output_tokens_details?: { reasoning_tokens?: number };
+  };
   id: string;
   output?: OpenAIResponseOutput[];
 }
@@ -176,12 +182,17 @@ export class OpenAITextService implements ITextGenerationService {
     const input = [];
     let previousResponseId: string | undefined;
 
-    // Get system prompt and previous response ID for stateful conversation
-    if (options?.contextId) {
+    // Explicit requests are self-contained, including on retries.
+    if (options?.systemInstruction) {
+      input.push({
+        role: 'system',
+        content: [{ type: 'input_text', text: options.systemInstruction }],
+      });
+    } else if (options?.contextId) {
       const context = await contextManager.getContext(options.contextId);
       if (context) {
         // Add system message (only needed for the first request)
-        if (!context.providerSpecificData.openai?.responseId) {
+        if (options.privateContent || !context.providerSpecificData.openai?.responseId) {
           input.push({
             role: 'system',
             content: [
@@ -194,7 +205,8 @@ export class OpenAITextService implements ITextGenerationService {
         }
 
         // Get previous response_id for stateful conversation continuity
-        previousResponseId = context.providerSpecificData.openai?.responseId;
+        if (!options.privateContent)
+          previousResponseId = context.providerSpecificData.openai?.responseId;
       }
     }
 
@@ -289,6 +301,14 @@ export class OpenAITextService implements ITextGenerationService {
     }
 
     const data: OpenAIResponseData = await response.json();
+    if (data.usage)
+      options?.usageObserver?.({
+        model: requestBody.model,
+        inputTokens: data.usage.input_tokens,
+        outputTokens: data.usage.output_tokens,
+        cachedInputTokens: data.usage.input_tokens_details?.cached_tokens ?? 0,
+        thinkingTokens: data.usage.output_tokens_details?.reasoning_tokens ?? 0,
+      });
 
     // DEBUG: Log the raw response from OpenAI Responses API
     logger.info('OpenAI Responses API Debug - Response Details', {
@@ -333,7 +353,7 @@ export class OpenAITextService implements ITextGenerationService {
       lastChar: options?.privateContent ? '' : result.charAt(result.length - 1),
       contextId: options?.contextId,
     }); // Store response_id for future stateful conversation continuity
-    if (options?.contextId && data.id) {
+    if (options?.contextId && !options.systemInstruction && !options.privateContent && data.id) {
       const context = await contextManager.getContext(options.contextId);
       if (context) {
         await contextManager.updateProviderData(options.contextId, {

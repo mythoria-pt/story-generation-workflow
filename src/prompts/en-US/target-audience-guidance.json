@@ -1,9 +1,9 @@
 {
-  "children_0-2": "Use extremely simple language, 1-2 very short paragraphs, strong repetition, sensory words, and gentle sound effects.",
-  "children_3-6": "Use clear problem-solution arcs, 2-4 concise paragraphs, playful verbs, light sound effects, and only 2-3 characters per scene.",
-  "children_7-10": "Use engaging action and humor, 4-8 paragraphs, 2-4 sentences each, clear stakes, and age-appropriate vocabulary.",
-  "children_11-14": "Include emotional stakes and curiosity hooks, 6-12 paragraphs, 5-8 sentences each, with reflection moments.",
-  "young_adult_15-17": "Use mature themes, nuanced relationships, and tension; allow complex sentences and interiority.",
-  "adult_18+": "Use full narrative complexity, layered themes, and sophisticated prose.",
-  "all_ages": "Keep language broadly accessible, warm tone, and balanced pacing for mixed audiences."
+  "children_0-2": "One sensory discovery at a time. Use 1–2 very short paragraphs, familiar sounds and a repeatable phrase.",
+  "children_3-6": "Use 2–4 brief paragraphs, a concrete problem and a small action the child can follow. Keep each scene to a few characters.",
+  "children_7-10": "Let curiosity lead to action. Use clear stakes, sensory clues and playful dialogue that rewards independent reading.",
+  "children_11-14": "Let peers have distinct motives and voices. Show choices, consequences and room to reassess without lecturing.",
+  "young_adult_15-17": "Respect the reader’s intelligence. Build layered relationships and tension through competing loyalties and interiority.",
+  "adult_18+": "Use textured prose, subtext and consequential choices. Let readers infer motives through behavior.",
+  "all_ages": "Use clear scene transitions and accessible language with a second layer of feeling for older readers."
 }

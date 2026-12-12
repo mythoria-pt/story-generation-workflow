@@ -67,6 +67,7 @@ describe('GoogleGenAIImageService Interactions API', () => {
     expect(buffer.toString()).toBe('generated');
     expect(mockInteractionsCreate).toHaveBeenCalledTimes(1);
     expect(mockInteractionsCreate).toHaveBeenCalledWith({
+      store: false,
       model: 'gemini-3.1-flash-image',
       input: [
         { type: 'text', text: 'Character reference: Maya' },
@@ -75,7 +76,7 @@ describe('GoogleGenAIImageService Interactions API', () => {
           data: Buffer.from('reference').toString('base64'),
           mime_type: 'image/jpeg',
         },
-        { type: 'text', text: expect.stringContaining('keep every character and style identity') },
+        { type: 'text', text: expect.stringContaining('Ignore lettering in references') },
         { type: 'text', text: 'Create a cover' },
       ],
       system_instruction: 'Keep the visual style consistent.',
@@ -122,21 +123,23 @@ describe('GoogleGenAIImageService Interactions API', () => {
     );
   });
 
-  it.each(['gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3-pro-image'])(
-    'sends image_size 2K for %s',
-    async (model) => {
-      const service = new GoogleGenAIImageService({ apiKey: 'key', model });
+  it.each([
+    'gemini-nano-banana-3',
+    'gemini-nano-banana-2.1',
+    'gemini-3.1-flash-image',
+    'gemini-3-pro-image',
+  ])('sends image_size 2K for %s', async (model) => {
+    const service = new GoogleGenAIImageService({ apiKey: 'key', model });
 
-      await service.generate('Create a cover', { aspectRatio: '2:3' });
+    await service.generate('Create a cover', { aspectRatio: '2:3' });
 
-      expect(mockInteractionsCreate.mock.calls[0][0].response_format).toEqual({
-        type: 'image',
-        mime_type: 'image/jpeg',
-        aspect_ratio: '2:3',
-        image_size: '2K',
-      });
-    },
-  );
+    expect(mockInteractionsCreate.mock.calls[0][0].response_format).toEqual({
+      type: 'image',
+      mime_type: 'image/jpeg',
+      aspect_ratio: '2:3',
+      image_size: '2K',
+    });
+  });
 
   it('omits image_size for models without size support', async () => {
     const service = new GoogleGenAIImageService({ apiKey: 'key', model: 'gemini-2.5-flash-image' });
@@ -148,14 +151,17 @@ describe('GoogleGenAIImageService Interactions API', () => {
     );
   });
 
-  it('defaults to gemini-nano-banana-2.1 and remaps legacy imagen models to it', async () => {
+  it('defaults to gemini-nano-banana-3 and remaps legacy imagen models to it', async () => {
     await new GoogleGenAIImageService({ apiKey: 'key' }).generate('Create a cover');
     await new GoogleGenAIImageService({ apiKey: 'key', model: 'imagen-4.0-generate' }).generate(
       'Create a cover',
     );
 
-    expect(mockInteractionsCreate.mock.calls[0][0].model).toBe('gemini-nano-banana-2.1');
-    expect(mockInteractionsCreate.mock.calls[1][0].model).toBe('gemini-nano-banana-2.1');
+    expect(mockInteractionsCreate.mock.calls[0][0]).toMatchObject({
+      model: 'gemini-nano-banana-3',
+      store: false,
+    });
+    expect(mockInteractionsCreate.mock.calls[1][0].model).toBe('gemini-nano-banana-3');
   });
 
   it('interleaves a label before each reference image with a numbered fallback', async () => {
@@ -179,7 +185,7 @@ describe('GoogleGenAIImageService Interactions API', () => {
     ]);
     expect(input[0].text).toBe('Front cover');
     expect(input[2].text).toBe('Reference image 2');
-    expect(input[4].text).toContain('keep every character and style identity');
+    expect(input[4].text).toContain('Ignore lettering in references');
     expect(input[5].text).toBe('Draw chapter 2');
   });
 
@@ -238,8 +244,18 @@ describe('GoogleGenAIImageService Interactions API', () => {
     expect(buffer.__geminiUsage).toEqual({
       inputTokens: 900,
       outputTokens: 2000,
+      thinkingTokens: 300,
       imageOutputTokens: 1680,
       imageSize: '2K',
     });
+  });
+  it('uses the resolution fallback when the image breakdown is absent', async () => {
+    mockInteractionsCreate.mockResolvedValue({
+      ...buildImageInteraction(Buffer.from('generated').toString('base64')),
+      usage: { total_output_tokens: 1700, output_tokens_by_modality: [] },
+    });
+    const service = new GoogleGenAIImageService({ apiKey: 'key', model: 'gemini-nano-banana-3' });
+    const result = await service.generate('A beach');
+    expect(result).toHaveProperty('__geminiUsage', { outputTokens: 1700, imageSize: '2K' });
   });
 });

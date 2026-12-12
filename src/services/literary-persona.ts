@@ -132,10 +132,7 @@ export class LiteraryPersonaService {
       persona.techniques && persona.techniques.length
         ? `Techniques: ${persona.techniques.join(', ')}`
         : null,
-      persona.whenToUse && persona.whenToUse.length
-        ? `Best for: ${persona.whenToUse.join('; ')}`
-        : null,
-      persona.example ? `Style example: ${persona.example}` : null,
+      'Follow this rhythm and diction without copying any sample story. Confirmed facts and reader age take precedence.',
     ].filter(Boolean) as string[];
 
     return lines.join('\n');
