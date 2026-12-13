@@ -29,7 +29,7 @@ export const liveUsage = z
 export type LiveUsage = z.infer<typeof liveUsage>;
 
 export function liveModel() {
-  return liveUsageModel.parse(process.env.BIOGRAPHER_LIVE_MODEL ?? 'gemini-3.8-live');
+  return liveUsageModel.parse(process.env.BIOGRAPHER_LIVE_MODEL ?? 'gemini-4-live');
 }
 
 // The stream sends periodic snapshots. Charge the last snapshot for each turn,

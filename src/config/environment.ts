@@ -54,8 +54,8 @@ const envSchema = z.object({
   BIOGRAPHER_STORAGE_BUCKET: z.string().min(1).optional(),
   BIOGRAPHER_INTERNAL_API_KEY: z.string().optional(),
   BIOGRAPHER_ALLOWED_ORIGINS: z.string().optional(),
-  BIOGRAPHER_LIVE_MODEL: z.enum(['gemini-3.8-live', 'gemini-4-live']).default('gemini-3.8-live'),
-  BIOGRAPHER_GOOGLE_LOCATION: z.string().default('eu'),
+  BIOGRAPHER_LIVE_MODEL: z.enum(['gemini-3.8-live', 'gemini-4-live']).default('gemini-4-live'),
+  BIOGRAPHER_GOOGLE_LOCATION: z.literal('eu').default('eu'),
   BIOGRAPHER_VOICE_NAME: z.string().default('Puck'),
   BIOGRAPHER_MAX_CONNECTIONS: z.coerce.number().int().positive().max(1000).default(20),
   // Added 'test' to support Jest and other test runners without failing validation

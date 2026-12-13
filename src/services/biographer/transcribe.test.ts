@@ -12,6 +12,7 @@ import { transcribeRecording, transcriptionRequest } from './transcribe.js';
 describe('archived audio transcription', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-3.8-live';
     process.env.GOOGLE_CLOUD_PROJECT_ID = 'test-project';
   });
   it('keeps interim clauses until the submitted recording finishes', async () => {
@@ -49,6 +50,7 @@ describe('archived audio transcription', () => {
     const replacement = jest.replaceProperty(process, 'env', {
       ...process.env,
       BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+      GOOGLE_GENAI_API_KEY: 'test-key',
     });
     const id = '22222222-2222-4222-8222-222222222222';
     try {
@@ -84,6 +86,38 @@ describe('archived audio transcription', () => {
       replacement.restore();
     }
   });
+  it('meters only Vertex EU when the global setup closes before dictation', async () => {
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live';
+    process.env.GOOGLE_GENAI_API_KEY = 'test-key';
+    const id = '22222222-2222-4222-8222-222222222222';
+    const send = jest.fn();
+    mockConnect
+      .mockImplementationOnce(async ({ callbacks }) => {
+        callbacks.onclose({});
+        return { close: jest.fn(), sendRealtimeInput: send };
+      })
+      .mockImplementationOnce(async ({ callbacks }) => ({
+        close: jest.fn(),
+        sendRealtimeInput: (part: { activityEnd?: object }) => {
+          if (part.activityEnd)
+            callbacks.onmessage({
+              serverContent: { inputTranscription: { text: 'Hello' }, turnComplete: true },
+              usageMetadata: { promptTokenCount: 11, responseTokenCount: 2 },
+            });
+        },
+      }));
+    await expect(
+      transcribeRecording({
+        locale: 'en-US',
+        audioPcmBase64: 'AAA=',
+        attribution: { authorId: id, projectId: id },
+      }),
+    ).resolves.toEqual({ text: 'Hello' });
+    expect(send).not.toHaveBeenCalled();
+    expect(mockReceipt).toHaveBeenCalledTimes(1);
+    expect(mockReceipt).toHaveBeenCalledWith(expect.objectContaining({ model: 'gemini-3.8-live' }));
+  });
+
   it('does not turn a closed incomplete recording into a completed answer', async () => {
     mockConnect.mockImplementation(async ({ callbacks }) => {
       callbacks.onclose();

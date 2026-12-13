@@ -135,3 +135,7 @@ The frozen `editionLayout` selects the generation and print renderer. Embedded-l
 The optional frozen `generationDesignVersion` selects cover treatment and stage order. Version 1 starts with the lettered front cover after planning and verifies the exact trimmed title. The back art is wordless and reserves the lower-left badge area. Keep episodic objects and locations local to each scene. `PREMIUM_TEXT_MODEL` configures new premium runs independently of standard story text.
 
 `artDirectionVersion: 1` freezes one visible-cast, actor, action, target, prop and framing assignment per illustration. Keep props with the action and scene where they belong. Exact visual transcription and measured trim clearance are required for new lettering. Prior versions continue to use their existing review contract.
+
+## Live voice routing
+
+Deploy the same SGW image to the API and separate interview gateway. Both need the paid Gemini API key for global Gemini 4 Live and Vertex EU prediction access for Gemini 3.8 Live setup fallback. See [the voice runbook](docs/biographer.md). Never log provider error payloads, audio or credentials.

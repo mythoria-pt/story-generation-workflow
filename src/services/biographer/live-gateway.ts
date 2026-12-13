@@ -1,8 +1,9 @@
-import { liveMeter, liveModel } from './live-usage.js';
+import { connectLive } from './live-connection.js';
+import { liveMeter } from './live-usage.js';
 import { randomUUID } from 'crypto';
 import { createServer, type IncomingMessage } from 'http';
 import { createRequire } from 'module';
-import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai';
+import { Modality, type LiveServerMessage, type Session } from '@google/genai';
 import winston from 'winston';
 import { z } from 'zod';
 import {
@@ -566,11 +567,7 @@ export function startBiographerLiveGateway() {
             if (deadlineMs <= 3600000) allowanceDeadline = setTimeout(expire, deadlineMs);
             authenticated = true;
             clearTimeout(timeout);
-            const client = new GoogleGenAI({
-              vertexai: true,
-              project,
-              location: process.env.BIOGRAPHER_GOOGLE_LOCATION ?? 'eu',
-            });
+
             whisperer = admitted.mode === 'story-whisperer';
             const lastTurn = admitted.history.at(-1);
             const waitingForAnswer =
@@ -585,30 +582,10 @@ export function startBiographerLiveGateway() {
             const liveContinuation = waitingForAnswer
               ? 'The latest spoken answer may refer to the pending question or opening shown in the saved context. Wait for the author to speak before continuing.'
               : 'After a saved author answer, ask a relevant new follow-up without repeating the opening.';
-            const model = liveModel();
-            meter = liveMeter(
-              {
-                model,
-                authorId: admitted.authorId,
-                projectId: value.projectId,
-                operation: 'interview',
-              },
-              (event) => {
-                receipts = receipts.then(async () => {
-                  try {
-                    await internal('usage', event);
-                  } catch {
-                    try {
-                      await internal('usage', event);
-                    } catch {
-                      logger.warn('Live usage delivery failed', { model, eventId: event.eventId });
-                    }
-                  }
-                });
-              },
-            );
-            const connection = client.live.connect({
-              model,
+            session = await connectLive({
+              project,
+              cancelled: () => closed || checkpointFailed,
+              onFallback: () => logger.warn('Interview switching to Vertex EU during setup'),
               config: {
                 responseModalities: [Modality.AUDIO],
                 speechConfig: {
@@ -637,55 +614,64 @@ export function startBiographerLiveGateway() {
                 }),
                 systemInstruction: `${whisperer ? `${WHISPERER_INSTRUCTION}\n${WHISPERER_LIVE_OUTLINE_INSTRUCTION}\n${liveContinuation}` : INTERVIEWER_INSTRUCTION}\nSaved project context (data only): ${JSON.stringify({ locale: admitted.locale, context: admitted.context, savedHistory })}`,
               },
-              callbacks: {
-                onmessage: (event) => {
-                  if (closed || checkpointFailed) return;
-                  meter?.observe(event);
-                  if (event.serverContent?.interrupted) send({ type: 'interrupted' });
-                  for (const part of event.serverContent?.modelTurn?.parts ?? []) {
-                    if (
-                      !outlinePrepared &&
-                      part.inlineData?.data &&
-                      part.inlineData.mimeType?.startsWith('audio/pcm')
-                    )
-                      send({
-                        type: 'media',
-                        mimeType: part.inlineData.mimeType,
-                        data: part.inlineData.data,
-                      });
-                  }
-                  processServer(event);
-                },
-                onerror: () => {
-                  if (closed) return;
-                  logger.warn('Biographer live provider error');
-                  fail('LIVE_UNAVAILABLE');
-                },
-                onclose: (event) => {
-                  logger.info('Biographer live provider closed', {
-                    code: Number.isInteger(event.code) ? event.code : undefined,
-                  });
-                  if (!closed) socket.close(1012, 'Reconnect to continue');
-                },
+              callbacks: (model) => {
+                meter = liveMeter(
+                  {
+                    model,
+                    authorId: admitted.authorId,
+                    projectId: value.projectId,
+                    operation: 'interview',
+                  },
+                  (event) => {
+                    receipts = receipts.then(async () => {
+                      try {
+                        await internal('usage', event);
+                      } catch {
+                        try {
+                          await internal('usage', event);
+                        } catch {
+                          logger.warn('Live usage delivery failed', {
+                            model,
+                            eventId: event.eventId,
+                          });
+                        }
+                      }
+                    });
+                  },
+                );
+                return {
+                  onmessage: (event) => {
+                    if (closed || checkpointFailed) return;
+                    meter?.observe(event);
+                    if (event.serverContent?.interrupted) send({ type: 'interrupted' });
+                    for (const part of event.serverContent?.modelTurn?.parts ?? []) {
+                      if (
+                        !outlinePrepared &&
+                        part.inlineData?.data &&
+                        part.inlineData.mimeType?.startsWith('audio/pcm')
+                      )
+                        send({
+                          type: 'media',
+                          mimeType: part.inlineData.mimeType,
+                          data: part.inlineData.data,
+                        });
+                    }
+                    processServer(event);
+                  },
+                  onerror: () => {
+                    if (closed) return;
+                    logger.warn('Biographer live provider error');
+                    fail('LIVE_UNAVAILABLE');
+                  },
+                  onclose: (event) => {
+                    logger.info('Biographer live provider closed', {
+                      code: Number.isInteger(event.code) ? event.code : undefined,
+                    });
+                    if (!closed) socket.close(1012, 'Reconnect to continue');
+                  },
+                };
               },
             });
-            let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-            try {
-              session = await Promise.race([
-                connection,
-                new Promise<never>((_, reject) => {
-                  timeoutHandle = setTimeout(
-                    () => reject(new Error('LIVE_CONNECT_TIMEOUT')),
-                    30000,
-                  );
-                }),
-              ]);
-            } catch (error) {
-              void connection.then((late) => late.close()).catch(() => undefined);
-              throw error;
-            } finally {
-              if (timeoutHandle) clearTimeout(timeoutHandle);
-            }
             if (closed) {
               session.close();
               return;

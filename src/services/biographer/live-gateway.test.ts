@@ -62,6 +62,7 @@ describe('Biographer live gateway protocol', () => {
     process.env.BIOGRAPHER_INTERNAL_API_KEY = 'private-service-key';
     process.env.PORT = '0';
     jest.clearAllMocks();
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-3.8-live';
     mockConnect.mockImplementation(async ({ callbacks }) => {
       serverEvent = callbacks.onmessage;
       return {
@@ -133,10 +134,31 @@ describe('Biographer live gateway protocol', () => {
     return { socket, events };
   }
 
+  it('keeps the interview open when global setup fails and Vertex connects', async () => {
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live';
+    process.env.GOOGLE_GENAI_API_KEY = 'test-key';
+    mockConnect.mockImplementationOnce(async ({ callbacks }) => {
+      callbacks.onerror({});
+      throw new Error('unavailable');
+    });
+    const { socket, events } = await connectWhisperer();
+    try {
+      expect(mockConnect.mock.calls.map(([request]) => request.model)).toEqual([
+        'gemini-4-live',
+        'gemini-3.8-live',
+      ]);
+      expect(events.filter((e) => e.type === 'ready')).toHaveLength(1);
+      expect(mockConnect.mock.calls[1][0].config).toEqual(mockConnect.mock.calls[0][0].config);
+    } finally {
+      socket.close();
+    }
+  });
+
   it('uses the selected 4 Live model and retries a receipt with the same event ID', async () => {
     const environment = jest.replaceProperty(process, 'env', {
       ...process.env,
       BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+      GOOGLE_GENAI_API_KEY: 'test-key',
     });
     try {
       const { socket } = await connectWhisperer();

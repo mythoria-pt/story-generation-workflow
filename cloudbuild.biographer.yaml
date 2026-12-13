@@ -23,11 +23,11 @@ steps:
       # Preserve the service's invoker policy across revision deployments.
       - '--cpu-throttling'
       - '--set-env-vars=NODE_ENV=production,BIOGRAPHER_LIVE_ENABLED=true,BIOGRAPHER_WEBAPP_URL=${_WEBAPP_URL},BIOGRAPHER_ALLOWED_ORIGINS=${_WEBAPP_ORIGIN},GOOGLE_CLOUD_PROJECT_ID=$PROJECT_ID,BIOGRAPHER_LIVE_MODEL=${_BIOGRAPHER_LIVE_MODEL},BIOGRAPHER_GOOGLE_LOCATION=eu,BIOGRAPHER_MAX_CONNECTIONS=10,BIOGRAPHER_VOICE_NAME=Puck'
-      - '--set-secrets=BIOGRAPHER_INTERNAL_API_KEY=${_INTERNAL_KEY_SECRET}:${_INTERNAL_KEY_VERSION}'
+      - '--set-secrets=BIOGRAPHER_INTERNAL_API_KEY=${_INTERNAL_KEY_SECRET}:${_INTERNAL_KEY_VERSION},GOOGLE_GENAI_API_KEY=mythoria-google-genai-api-key:latest'
       - '--quiet'
 substitutions:
-  # Switch with SGW after Vertex EU qualification.
-  _BIOGRAPHER_LIVE_MODEL: gemini-3.8-live
+  # Set gemini-3.8-live for Vertex EU only.
+  _BIOGRAPHER_LIVE_MODEL: gemini-4-live
   _SERVICE_NAME: biographer-live
   _REGION: europe-west9
   # Required substitutions intentionally have no usable defaults.

@@ -70,9 +70,9 @@ export const envManifest: EnvVarDescriptor[] = [
     name: 'BIOGRAPHER_LIVE_MODEL',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],
-    default: 'gemini-3.8-live',
+    default: 'gemini-4-live',
     source: 'substitution',
-    note: 'Set to gemini-4-live after Vertex EU qualification for both services.',
+    note: 'Global Developer API with Vertex EU setup fallback. Select gemini-3.8-live for EU only.',
   },
   {
     name: 'BIOGRAPHER_GOOGLE_LOCATION',
@@ -80,7 +80,7 @@ export const envManifest: EnvVarDescriptor[] = [
     scopes: ['dev', 'runtime', 'prod'],
     default: 'eu',
     source: 'inline',
-    note: 'Gemini Live processing location.',
+    note: 'Vertex fallback processing location.',
   },
   {
     name: 'BIOGRAPHER_VOICE_NAME',

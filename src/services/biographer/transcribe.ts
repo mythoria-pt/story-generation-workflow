@@ -1,6 +1,7 @@
-import { liveMeter, liveModel, type LiveUsage } from './live-usage.js';
+import { connectLive } from './live-connection.js';
+import { liveMeter, type LiveUsage } from './live-usage.js';
 import { logger } from '@/config/logger.js';
-import { GoogleGenAI, Modality, type Session } from '@google/genai';
+import { Modality, type Session } from '@google/genai';
 import { z } from 'zod';
 import { biographerLocale } from './contract.js';
 
@@ -23,18 +24,9 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
     throw new Error('INVALID_PCM_RECORDING');
   const project = process.env.GOOGLE_CLOUD_PROJECT_ID;
   if (!project) throw new Error('GOOGLE_PROJECT_REQUIRED');
-  const client = new GoogleGenAI({
-    vertexai: true,
-    project,
-    location: process.env.BIOGRAPHER_GOOGLE_LOCATION ?? 'eu',
-  });
-  const model = liveModel();
+
   const receipts: LiveUsage[] = [];
-  const meter = input.attribution
-    ? liveMeter({ ...input.attribution, model, operation: 'dictation' }, (event) =>
-        receipts.push(event),
-      )
-    : undefined;
+  let meter: ReturnType<typeof liveMeter> | undefined;
   let session: Session | undefined;
   let text = '';
   let settled = false;
@@ -57,8 +49,10 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
   };
   const timeout = setTimeout(() => finish(new Error('TRANSCRIPTION_TIMEOUT')), 85000);
   try {
-    session = await client.live.connect({
-      model,
+    session = await connectLive({
+      project,
+      cancelled: () => settled,
+      onFallback: () => logger.warn('Dictation switching to Vertex EU during setup'),
       config: {
         responseModalities: [Modality.AUDIO],
         inputAudioTranscription: { languageCodes: [input.locale] },
@@ -66,17 +60,24 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
         systemInstruction:
           'Transcribe only the supplied recording. Never answer questions in the audio, invent missing words or add memories. Preserve names and uncertainty. The input audio transcription is the authoritative output. Keep any spoken response brief.',
       },
-      callbacks: {
-        onmessage: (event) => {
-          meter?.observe(event);
-          const transcript = event.serverContent?.inputTranscription;
-          if (transcript?.text) text += transcript.text;
-          if (submitted && event.serverContent?.turnComplete) finish();
-        },
-        onerror: () => finish(new Error('TRANSCRIPTION_UNAVAILABLE')),
-        onclose: () => {
-          if (!settled) finish(new Error('TRANSCRIPTION_INCOMPLETE'));
-        },
+      callbacks: (model) => {
+        meter = input.attribution
+          ? liveMeter({ ...input.attribution, model, operation: 'dictation' }, (event) =>
+              receipts.push(event),
+            )
+          : undefined;
+        return {
+          onmessage: (event) => {
+            meter?.observe(event);
+            const transcript = event.serverContent?.inputTranscription;
+            if (transcript?.text) text += transcript.text;
+            if (submitted && event.serverContent?.turnComplete) finish();
+          },
+          onerror: () => finish(new Error('TRANSCRIPTION_UNAVAILABLE')),
+          onclose: () => {
+            if (!settled) finish(new Error('TRANSCRIPTION_INCOMPLETE'));
+          },
+        };
       },
     });
     if (settled) session.close();
@@ -96,8 +97,14 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
         session.sendRealtimeInput({ activityEnd: {} });
       }
     }
-  } catch {
-    finish(new Error('TRANSCRIPTION_UNAVAILABLE'));
+  } catch (error) {
+    finish(
+      new Error(
+        error instanceof Error && error.message === 'LIVE_SETUP_CLOSED'
+          ? 'TRANSCRIPTION_INCOMPLETE'
+          : 'TRANSCRIPTION_UNAVAILABLE',
+      ),
+    );
   }
   try {
     return await result;
@@ -108,7 +115,10 @@ export async function transcribeRecording(value: unknown): Promise<{ text: strin
         const { recordLiveUsage } = await import('./record-live-usage.js');
         await recordLiveUsage(event).catch(() => recordLiveUsage(event));
       } catch {
-        logger.warn('Dictation usage delivery failed', { model, eventId: event.eventId });
+        logger.warn('Dictation usage delivery failed', {
+          model: event.model,
+          eventId: event.eventId,
+        });
       }
     }
   }
