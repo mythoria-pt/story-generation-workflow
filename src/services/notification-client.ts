@@ -18,6 +18,7 @@ export interface StoryPrintInstructionsEmailPayload {
   storyTitle: string;
   workflowId: string;
   premiumRevision?: string;
+  standardDownloads?: { cover: string; interior: string; cmyk: boolean };
   recipient: { email: string; name?: string; language?: string };
   cc?: Array<{ email: string; name?: string; language?: string }>;
   pdfs: {
@@ -254,7 +255,7 @@ export async function sendStoryPrintInstructionsEmail(
     buildPdfReference(payload.pdfs.interiorCmykPdfUrl, 'Interior (CMYK PDF)', 'interior-cmyk.pdf'),
   ].filter(Boolean) as Array<{ uri: string; label: string; filename?: string; mimeType: string }>;
 
-  if (!payload.premiumRevision && additionalPdfs.length === 0) {
+  if (!payload.premiumRevision && !payload.standardDownloads && additionalPdfs.length === 0) {
     logger.error('No printable assets available for story-print email', {
       storyId: payload.storyId,
       workflowId: payload.workflowId,
@@ -299,6 +300,9 @@ export async function sendStoryPrintInstructionsEmail(
       coverCmyk: payload.pdfs.coverCmykPdfUrl ?? undefined,
       interiorCmyk: payload.pdfs.interiorCmykPdfUrl ?? undefined,
     };
+    requestBody.workflowExecutionId = payload.workflowId;
+  } else if (payload.standardDownloads) {
+    requestBody.standardDownloads = { ...payload.standardDownloads, runId: payload.workflowId };
     requestBody.workflowExecutionId = payload.workflowId;
   } else if (additionalPdfs.length) {
     requestBody.additionalPdfs = additionalPdfs;

@@ -54,15 +54,15 @@
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
     "google-auth-library": "^11.3.4",
-    "helmet": "^8.3.0",
+    "helmet": "^9.0.0",
     "hyphen": "^1.14.1",
     "node-domexception": "file:compat/node-domexception",
-    "node-html-parser": "^9.0.7",
-    "openai": "^7.63.0",
+    "node-html-parser": "^9.0.22",
+    "openai": "^7.74.0",
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
-    "puppeteer": "^25.18.1",
+    "puppeteer": "^26.1.0",
     "sharp": "^0.35.6",
     "tmp": "^0.2.7",
     "winston": "^3.19.0",
@@ -74,19 +74,19 @@
     "@types/express": "^5.0.6",
     "@types/hyphen": "^1.14.0",
     "@types/jest": "^30.0.0",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "@types/supertest": "^7.2.1",
     "@types/tmp": "^0.2.6",
-    "@typescript-eslint/eslint-plugin": "^8.74.0",
-    "@typescript-eslint/parser": "^8.74.0",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
     "eslint": "^10.15.0",
     "jest": "^30.5.2",
-    "prettier": "^3.10.1",
-    "rimraf": "^6.1.4",
+    "prettier": "^3.10.3",
+    "rimraf": "^6.1.5",
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "tsc-alias": "^1.9.10",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "typescript-native": "npm:typescript@^7.0.2",
     "yaml": "^2.9.1"
@@ -100,21 +100,21 @@
       "google-auth-library": "$google-auth-library"
     },
     "@jest/reporters": {
-      "glob": "14.0.6"
+      "glob": "14.0.9"
     },
     "jest-config": {
-      "glob": "14.0.6"
+      "glob": "14.0.9"
     },
     "jest-runtime": {
-      "glob": "14.0.6"
+      "glob": "14.0.9"
     },
     "test-exclude": {
-      "glob": "14.0.6",
-      "minimatch": "11.0.12"
+      "glob": "14.0.9",
+      "minimatch": "11.0.13"
     },
     "node-domexception": "$node-domexception",
     "drizzle-kit": {
-      "@esbuild-kit/esm-loader": "npm:tsx@4.23.15"
+      "@esbuild-kit/esm-loader": "npm:tsx@4.23.16"
     }
   },
   "allowScripts": {
@@ -123,7 +123,7 @@
     "esbuild@0.28.2": true,
     "fsevents@2.3.3": false,
     "protobufjs@7.6.6": false,
-    "puppeteer@25.19.0": true
+    "puppeteer@26.1.0": true
   },
   "engines": {
     "node": "24.18.1"

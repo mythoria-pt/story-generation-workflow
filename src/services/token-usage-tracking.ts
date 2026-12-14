@@ -3,6 +3,7 @@
  * Handles recording of AI API usage, token consumption, and cost estimation
  */
 
+import { usageCorrelationId } from './usage-context.js';
 import { getWorkflowsDatabase } from '@/db/workflows-db.js';
 import { tokenUsageTracking, InsertTokenUsage } from '@/db/workflows-db.js';
 import { logger } from '@/config/logger.js';
@@ -115,8 +116,10 @@ export class TokenUsageTrackingService {
       const estimatedCost = this.calculateCost(costEstimationParams);
 
       // Enrich inputPromptJson with usage details if they exist
+      const billingRunId = usageCorrelationId();
       const enrichedInputPromptJson = {
         ...request.inputPromptJson,
+        ...(billingRunId && { billingRunId }),
         ...(request.cachedInputTokens ? { cachedInputTokens: request.cachedInputTokens } : {}),
         ...(request.imageQuality ? { imageQuality: request.imageQuality } : {}),
         ...(request.imageSize ? { imageSize: request.imageSize } : {}),

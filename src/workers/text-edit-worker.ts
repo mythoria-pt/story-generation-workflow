@@ -58,7 +58,7 @@ export async function processTextEditJob(jobId: string, params: TextEditJobParam
     jobManager.updateJobStatus(jobId, 'completed', result);
 
     // Attempt to notify webapp so it can persist edits even if the browser is closed
-    await notifyWebapp(jobId, result, params);
+    if (!jobManager.getJob?.(jobId)?.direct) await notifyWebapp(jobId, result, params);
 
     logger.info('Text edit job completed successfully', {
       jobId,

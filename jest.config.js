@@ -1,6 +1,6 @@
 /** @type {import('jest').Config} */
 export default {
-  preset: 'ts-jest/presets/default-esm',
+  preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.ts', '**/?(*.)+(spec|test).ts'],
@@ -9,7 +9,6 @@ export default {
     '^.+\\.ts$': [
       'ts-jest',
       {
-        useESM: true,
         tsconfig: 'tsconfig.test.json',
       },
     ],
@@ -28,7 +27,6 @@ export default {
     '^@/(.*)$': '<rootDir>/src/$1',
     '^(\\.?\\.?/.+)\\.js$': '$1',
   },
-  extensionsToTreatAsEsm: ['.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   transformIgnorePatterns: ['node_modules/(?!(.*\\.mjs$))'],
 };

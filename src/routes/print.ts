@@ -20,7 +20,7 @@ import {
   sendStoryPrintInstructionsEmail,
 } from '@/services/notification-client.js';
 import type { PrintQaAssetUrls } from '@/types/print-quality.js';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { getDatabase } from '@/db/connection.js';
 import { productGenerationRequests } from '@/db/schema/index.js';
 import { hasPremiumMarker, readPremiumMarker } from '@/services/premium-book-contract.js';
@@ -28,11 +28,18 @@ import { publishedPremium } from '@/services/premium-order-proof.js';
 import { premiumAdminPrintRouter } from './premium-admin-print.js';
 import {
   findPremiumSelfPrintFunding,
+  getVerifiedPremiumPrintPackage,
   premiumSelfPrintSource,
   readPremiumSelfPrintSource,
   renderPremiumSelfPrint,
   signPremiumSelfPrint,
 } from '@/services/premium-self-print.js';
+import {
+  archiveStandardSelfPrint,
+  signStandardSelfPrint,
+  standardPrintPrefix,
+  standardPrintSource,
+} from '@/services/standard-self-print.js';
 
 export const printRouter = express.Router();
 export const internalPrintRouter = express.Router();
@@ -65,6 +72,74 @@ const printQualityService = new PrintQualityService();
 const mythoriaAdminClient = new MythoriaAdminClient();
 const sharedDb = getDatabase();
 
+const findSelfPrintRequest = async (storyId: string, runId: string) => {
+  const [request] = await sharedDb
+    .select()
+    .from(productGenerationRequests)
+    .where(
+      and(
+        eq(productGenerationRequests.runId, runId),
+        eq(productGenerationRequests.storyId, storyId),
+        eq(productGenerationRequests.actionType, 'self_print'),
+        isNull(productGenerationRequests.compensatedAt),
+      ),
+    );
+  return request;
+};
+
+// The WebApp checks the caller and any payment refunds before requesting a signed pair.
+printRouter.post('/self-service/downloads', async (req, res) => {
+  const parsed = z
+    .object({ storyId: z.uuid(), runId: z.uuid(), authorId: z.uuid() })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid PDF request' });
+    return;
+  }
+  const { storyId, runId, authorId } = parsed.data;
+  try {
+    const request = await findSelfPrintRequest(storyId, runId);
+    const run = await runsService.getRun(runId);
+    if (
+      request?.authorId !== authorId ||
+      request.status !== 'completed' ||
+      run?.storyId !== storyId ||
+      run.status !== 'completed'
+    ) {
+      res.status(404).json({ error: 'PDF request unavailable' });
+      return;
+    }
+    const source = readPremiumSelfPrintSource(run.metadata);
+    if (!source) {
+      const files = await signStandardSelfPrint(storyId, runId);
+      res.json({ files });
+      return;
+    }
+    const pack =
+      source.ownerId === authorId
+        ? await getVerifiedPremiumPrintPackage(storyId, runId, source, 'self-print')
+        : null;
+    const files = pack
+      ? await Promise.all(
+          (['cover', 'interior'] as const).map(async (part) => ({
+            part,
+            href: await pack.sign(
+              source.generateCMYK ? (part === 'cover' ? 'coverCmyk' : 'interiorCmyk') : part,
+            ),
+          })),
+        )
+      : null;
+    res.json({ files });
+  } catch (error) {
+    logger.error('Self-print downloads unavailable', {
+      storyId,
+      runId,
+      errorType: error instanceof Error ? error.name : 'unknown',
+    });
+    res.status(503).json({ error: 'PDF download temporarily unavailable' });
+  }
+});
+
 const updateSelfPrintDeliveryStatus = async (runId: string, deliveryStatus: string) => {
   await sharedDb
     .update(productGenerationRequests)
@@ -89,7 +164,7 @@ const ReservedPrintPayload = z
   .object({
     storyId: z.uuid(),
     runId: z.uuid(),
-    premiumSelfPrint: z.literal(true),
+    premiumSelfPrint: z.literal(true).optional(),
     delivery: z
       .object({
         recipients: z.array(RecipientSchema).min(1),
@@ -99,9 +174,14 @@ const ReservedPrintPayload = z
   .passthrough();
 
 function readReservedPrintPayload(metadata: unknown) {
-  return metadata && typeof metadata === 'object' && 'premiumSelfPrintDispatch' in metadata
-    ? ReservedPrintPayload.parse(metadata.premiumSelfPrintDispatch)
-    : undefined;
+  if (!metadata || typeof metadata !== 'object') return undefined;
+  if ('premiumSelfPrintDispatch' in metadata)
+    return ReservedPrintPayload.extend({ premiumSelfPrint: z.literal(true) }).parse(
+      metadata.premiumSelfPrintDispatch,
+    );
+  if ('selfPrintDispatch' in metadata)
+    return ReservedPrintPayload.parse(metadata.selfPrintDispatch);
+  return undefined;
 }
 
 const SelfPrintRequestSchema = z.object({
@@ -239,6 +319,34 @@ printRouter.post('/self-service', async (req, res) => {
     }
 
     const storedEdition = readPremiumMarker(story.features);
+    const protectDispatch =
+      metadata?.protectDispatch === true && metadata.requestSource === 'webapp';
+    const deliveryMetadata = { ...metadata };
+    delete deliveryMetadata.protectDispatch;
+    if (protectDispatch && !storedEdition && !premiumBook) {
+      const requester = z.uuid().safeParse(metadata?.requestedByAuthorId);
+      if (!providedWorkflowId || !requester.success) {
+        res.status(400).json({ success: false, error: 'Invalid self-print request identity' });
+        return;
+      }
+      const [funding] = await sharedDb
+        .select({ runId: productGenerationRequests.runId })
+        .from(productGenerationRequests)
+        .where(
+          and(
+            eq(productGenerationRequests.runId, workflowId),
+            eq(productGenerationRequests.storyId, storyId),
+            eq(productGenerationRequests.actionType, 'self_print'),
+            eq(productGenerationRequests.authorId, requester.data),
+            isNull(productGenerationRequests.compensatedAt),
+            inArray(productGenerationRequests.status, ['pending', 'queued', 'running']),
+          ),
+        );
+      if (!funding) {
+        res.status(409).json({ success: false, error: 'Self-print funding unavailable' });
+        return;
+      }
+    }
     let premiumSource: z.infer<typeof premiumSelfPrintSource> | undefined;
     if (storedEdition || premiumBook) {
       if (
@@ -305,7 +413,7 @@ printRouter.post('/self-service', async (req, res) => {
       recipients: dedupedRecipients,
       locale: locale ?? story.authorPreferredLocale ?? story.storyLanguage ?? 'en-US',
       metadata: {
-        ...(metadata || {}),
+        ...deliveryMetadata,
         serviceCode: 'selfPrinting',
         storyTitle: story.title,
         initiatedBy: 'selfService',
@@ -337,25 +445,34 @@ printRouter.post('/self-service', async (req, res) => {
       ...(skipQA === true ? { skipQA: true } : {}),
     };
 
-    const reservation = premiumSource
-      ? await runsService.reserveRun(storyId, workflowId, {
+    const dispatchMetadata = premiumSource
+      ? {
           premiumSelfPrint: premiumSource,
           premiumSelfPrintDispatch: workflowPayload,
           serviceCode: 'selfPrinting',
-        })
+        }
+      : protectDispatch
+        ? {
+            selfPrintDispatch: workflowPayload,
+            delivery,
+            serviceCode: 'selfPrinting',
+            origin: 'self-service',
+          }
+        : undefined;
+    const recoverable = Boolean(dispatchMetadata);
+    const reservation = dispatchMetadata
+      ? await runsService.reserveRun(storyId, workflowId, dispatchMetadata)
       : await runsService.reserveRun(storyId, workflowId);
 
     const reservedPayload =
-      premiumSource && !reservation.reserved
+      recoverable && !reservation.reserved
         ? readReservedPrintPayload(reservation.run.metadata)
         : undefined;
     if (
       reservedPayload &&
       (reservedPayload.storyId !== storyId || reservedPayload.runId !== workflowId)
     ) {
-      res
-        .status(409)
-        .json({ success: false, error: 'Premium self-print dispatch identity mismatch' });
+      res.status(409).json({ success: false, error: 'Self-print dispatch identity mismatch' });
       return;
     }
     const resolvedPayload = reservedPayload ?? workflowPayload;
@@ -389,10 +506,9 @@ printRouter.post('/self-service', async (req, res) => {
     let executionId: string;
     try {
       executionId = await workflowsAdapter.executeWorkflow('print-generation', workflowEvent);
-      if (premiumSource && !executionId)
-        throw new Error('Premium self-print dispatch is unconfirmed');
+      if (recoverable && !executionId) throw new Error('Self-print dispatch is unconfirmed');
     } catch (error) {
-      if (!premiumSource)
+      if (!recoverable)
         await runsService
           .updateRun(workflowId, {
             status: 'failed',
@@ -413,7 +529,7 @@ printRouter.post('/self-service', async (req, res) => {
     };
 
     try {
-      if (premiumSource)
+      if (recoverable)
         executionId = await runsService.linkSelfPrintExecution(workflowId, executionId);
       else
         await runsService.updateRun(workflowId, {
@@ -490,6 +606,9 @@ internalPrintRouter.post(
       const result = await printGenerationHandler.execute({
         storyId,
         workflowId,
+        ...(run?.storyId === storyId && (await findSelfPrintRequest(storyId, workflowId))
+          ? { printPrefix: standardPrintPrefix(storyId, workflowId) }
+          : {}),
         ...(generateCMYK !== undefined ? { generateCMYK } : {}),
         ...(skipQA !== undefined ? { skipQA } : {}),
       });
@@ -534,10 +653,16 @@ internalPrintRouter.post('/quality-check', async (req, res) => {
   };
 
   try {
+    const printPrefix = await standardPrintSource(
+      parsed.data.storyId,
+      parsed.data.runId,
+      normalizedPrintResult,
+    );
     const result = await printQualityService.execute({
       storyId: parsed.data.storyId,
       runId: parsed.data.runId,
       printResult: normalizedPrintResult,
+      ...(printPrefix ? { printPrefix } : {}),
     });
     res.json(result);
   } catch (error) {
@@ -828,9 +953,38 @@ internalPrintRouter.post('/self-service/notify', async (req, res) => {
     const ccRecipients = dedupeRecipients([...ccFromRecipients, ...ccFromDeliveryEmails]);
 
     let pdfs = printResult;
+    let standardDownloads: { cover: string; interior: string; cmyk: boolean } | undefined;
     if (source) pdfs = await signPremiumSelfPrint(storyId, runId, source.revision);
     else if (hasPremiumMarker(story.features))
       throw new Error('Premium self-print delivery lacks its reserved edition');
+    else if (
+      run?.status === 'completed' &&
+      run.storyId === storyId &&
+      (await findSelfPrintRequest(storyId, runId))
+    ) {
+      const pack = await archiveStandardSelfPrint(storyId, runId, printResult).catch(
+        (error: unknown) => {
+          logger.error('Could not archive purchased print PDFs', {
+            storyId,
+            runId,
+            errorType: error instanceof Error ? error.name : 'unknown',
+          });
+        },
+      );
+      if (pack) {
+        const encodedBytes = [pack.cover.bytes, pack.interior.bytes].reduce((total, size) => {
+          const base64Size = 4 * Math.ceil(size / 3);
+          return total + base64Size + 2 * Math.ceil(base64Size / 76);
+        }, 256 * 1024);
+        if (encodedBytes > 25 * 1024 * 1024 || !pack.cmyk) {
+          const files = await signStandardSelfPrint(storyId, runId, 7 * 24 * 60 * 60 * 1000);
+          const cover = files?.find((file) => file.part === 'cover')?.href;
+          const interior = files?.find((file) => file.part === 'interior')?.href;
+          if (!cover || !interior) throw new Error('Archived self-print files are unavailable');
+          standardDownloads = { cover, interior, cmyk: pack.cmyk };
+        }
+      }
+    }
 
     const deliveryStatus = await sendStoryPrintInstructionsEmail({
       storyId,
@@ -852,6 +1006,7 @@ internalPrintRouter.post('/self-service/notify', async (req, res) => {
       },
       origin: resolvedOrigin,
       ...(printResult.premiumRevision ? { premiumRevision: printResult.premiumRevision } : {}),
+      ...(standardDownloads ? { standardDownloads } : {}),
       pdfs: {
         interiorPdfUrl: pdfs.interiorPdfUrl,
         coverPdfUrl: pdfs.coverPdfUrl,

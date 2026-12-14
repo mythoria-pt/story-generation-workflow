@@ -192,10 +192,12 @@ export class PrintQualityService {
     storyId: string;
     runId: string;
     printResult: PrintQaAssetUrls;
+    printPrefix?: string;
   }): Promise<PrintQaCheckResult> {
     const tempDir = await mkdtemp(join(tmpdir(), 'mythoria-print-qa-'));
     const context = { storyId: params.storyId, runId: params.runId };
     let deliverable = params.printResult;
+    const printPrefix = params.printPrefix ?? `${params.storyId}/print`;
 
     try {
       const storyData = await this.storyService.getStoryForPrint(params.storyId);
@@ -204,7 +206,7 @@ export class PrintQualityService {
       }
 
       await logPrintMemory('qa_asset_download_started', context);
-      let assets = await this.downloadAssets(storyData, params.storyId, params.printResult);
+      let assets = await this.downloadAssets(storyData, printPrefix, params.printResult);
       await logPrintMemory('qa_deterministic_started', context);
       let deterministic = await this.runDeterministicChecks(storyData, assets);
       let fixesApplied: PrintQaFixApplied[] = [];
@@ -213,6 +215,7 @@ export class PrintQualityService {
       const autoFixResult = await this.tryAutoFixSparsePages({
         tempDir,
         storyId: params.storyId,
+        printPrefix,
         storyData,
         baselineAnalysis: deterministic,
         baselineAssets: assets,
@@ -243,11 +246,10 @@ export class PrintQualityService {
 
         await this.archiveAndPromoteAcceptedFix({
           storyId: params.storyId,
+          printPrefix,
           originalInteriorPdfBuffer: baselineInteriorPdfBuffer,
           originalInteriorCmykBuffer: params.printResult.interiorCmykPdfUrl
-            ? await this.storageService.downloadFileAsBuffer(
-                `${params.storyId}/print/interior_cmyk.pdf`,
-              )
+            ? await this.storageService.downloadFileAsBuffer(`${printPrefix}/interior_cmyk.pdf`)
             : null,
           acceptedAttempt: autoFixResult,
         });
@@ -366,20 +368,17 @@ export class PrintQualityService {
 
   private async downloadAssets(
     storyData: any,
-    storyId: string,
+    printPrefix: string,
     printResult: PrintQaAssetUrls,
   ): Promise<RuntimeAssets> {
     const [interiorPdfBuffer, coverPdfBuffer] = await Promise.all([
-      this.storageService.downloadFileAsBuffer(`${storyId}/print/interior.pdf`),
-      this.storageService.downloadFileAsBuffer(`${storyId}/print/cover.pdf`),
+      this.storageService.downloadFileAsBuffer(`${printPrefix}/interior.pdf`),
+      this.storageService.downloadFileAsBuffer(`${printPrefix}/cover.pdf`),
     ]);
 
     const [interiorHtml, coverHtml] = await Promise.all([
-      this.readHtmlOrRegenerate(
-        `${storyId}/print/interior.html`,
-        this.buildInteriorHtml(storyData),
-      ),
-      this.readHtmlOrRegenerate(`${storyId}/print/cover.html`, this.buildCoverHtml(storyData)),
+      this.readHtmlOrRegenerate(`${printPrefix}/interior.html`, this.buildInteriorHtml(storyData)),
+      this.readHtmlOrRegenerate(`${printPrefix}/cover.html`, this.buildCoverHtml(storyData)),
     ]);
 
     return {
@@ -640,6 +639,7 @@ export class PrintQualityService {
   private async tryAutoFixSparsePages(params: {
     tempDir: string;
     storyId: string;
+    printPrefix: string;
     storyData: any;
     baselineAnalysis: DeterministicAnalysis;
     baselineAssets: RuntimeAssets;
@@ -723,7 +723,7 @@ export class PrintQualityService {
         );
 
         const interiorPdfBuffer = await readFile(interiorVariant.interiorPdfPath);
-        const attemptPrintResult = await this.buildStablePrintUrls(params.storyId, {
+        const attemptPrintResult = await this.buildStablePrintUrls(params.printPrefix, {
           interiorCmykGenerated: false,
           coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
         });
@@ -814,6 +814,7 @@ export class PrintQualityService {
           await rm(attemptDir, { recursive: true, force: true });
           const finalizedAttempt = await this.finalizeAcceptedAttempt({
             storyId: params.storyId,
+            printPrefix: params.printPrefix,
             storyData: params.storyData,
             acceptedAttempt: currentAcceptedAttempt,
             generateCMYK,
@@ -850,6 +851,7 @@ export class PrintQualityService {
 
           return await this.finalizeAcceptedAttempt({
             storyId: params.storyId,
+            printPrefix: params.printPrefix,
             storyData: params.storyData,
             acceptedAttempt: currentAcceptedAttempt,
             generateCMYK,
@@ -886,6 +888,7 @@ export class PrintQualityService {
     if (unresolvedSparseChapterNumbers.length === 0 && currentAcceptedAttempt.attemptIndex > 0) {
       const finalizedAttempt = await this.finalizeAcceptedAttempt({
         storyId: params.storyId,
+        printPrefix: params.printPrefix,
         storyData: params.storyData,
         acceptedAttempt: currentAcceptedAttempt,
         generateCMYK,
@@ -905,6 +908,7 @@ export class PrintQualityService {
     if (currentAcceptedAttempt.attemptIndex > 0) {
       const finalizedAttempt = await this.finalizeAcceptedAttempt({
         storyId: params.storyId,
+        printPrefix: params.printPrefix,
         storyData: params.storyData,
         acceptedAttempt: currentAcceptedAttempt,
         generateCMYK,
@@ -935,6 +939,7 @@ export class PrintQualityService {
 
   private async finalizeAcceptedAttempt(params: {
     storyId: string;
+    printPrefix: string;
     storyData: any;
     acceptedAttempt: GeneratedAttempt;
     generateCMYK: boolean;
@@ -956,7 +961,7 @@ export class PrintQualityService {
       );
       const [interiorCmykBuffer, printResult] = await Promise.all([
         readFile(interiorCmykPdfPath),
-        this.buildStablePrintUrls(params.storyId, {
+        this.buildStablePrintUrls(params.printPrefix, {
           interiorCmykGenerated: true,
           coverCmykGenerated: params.coverCmykGenerated,
         }),
@@ -981,6 +986,7 @@ export class PrintQualityService {
 
   private async archiveAndPromoteAcceptedFix(params: {
     storyId: string;
+    printPrefix: string;
     originalInteriorPdfBuffer: Buffer;
     originalInteriorCmykBuffer: Buffer | null;
     acceptedAttempt: GeneratedAttempt;
@@ -1002,20 +1008,20 @@ export class PrintQualityService {
     }
 
     await this.storageService.uploadFile(
-      `${params.storyId}/print/interior.pdf`,
+      `${params.printPrefix}/interior.pdf`,
       params.acceptedAttempt.interiorPdfBuffer,
       'application/pdf',
     );
 
     await this.storageService.uploadFile(
-      `${params.storyId}/print/interior.html`,
+      `${params.printPrefix}/interior.html`,
       Buffer.from(params.acceptedAttempt.interiorHtml, 'utf-8'),
       'text/html',
     );
 
     if (params.acceptedAttempt.interiorCmykBuffer) {
       await this.storageService.uploadFile(
-        `${params.storyId}/print/interior_cmyk.pdf`,
+        `${params.printPrefix}/interior_cmyk.pdf`,
         params.acceptedAttempt.interiorCmykBuffer,
         'application/pdf',
       );
@@ -1023,17 +1029,17 @@ export class PrintQualityService {
   }
 
   private async buildStablePrintUrls(
-    storyId: string,
+    printPrefix: string,
     options: { interiorCmykGenerated: boolean; coverCmykGenerated: boolean },
   ): Promise<PrintQaAssetUrls> {
     const [interiorPdfUrl, coverPdfUrl, interiorCmykPdfUrl, coverCmykPdfUrl] = await Promise.all([
-      this.storageService.getPublicUrl(`${storyId}/print/interior.pdf`),
-      this.storageService.getPublicUrl(`${storyId}/print/cover.pdf`),
+      this.storageService.getPublicUrl(`${printPrefix}/interior.pdf`),
+      this.storageService.getPublicUrl(`${printPrefix}/cover.pdf`),
       options.interiorCmykGenerated
-        ? this.storageService.getPublicUrl(`${storyId}/print/interior_cmyk.pdf`)
+        ? this.storageService.getPublicUrl(`${printPrefix}/interior_cmyk.pdf`)
         : Promise.resolve(null),
       options.coverCmykGenerated
-        ? this.storageService.getPublicUrl(`${storyId}/print/cover_cmyk.pdf`)
+        ? this.storageService.getPublicUrl(`${printPrefix}/cover_cmyk.pdf`)
         : Promise.resolve(null),
     ]);
 

@@ -390,6 +390,7 @@ export interface PrintGenerationParams {
    * this flag is surfaced to the response and propagated through the workflow
    * YAML. */
   skipQA?: boolean;
+  printPrefix?: string;
 }
 
 export interface PrintGenerationResult {
@@ -412,6 +413,7 @@ export class PrintGenerationHandler implements WorkflowStepHandler<
   async execute(params: PrintGenerationParams): Promise<PrintGenerationResult> {
     const tempDir = await mkdtemp(join(tmpdir(), 'mythoria-print-'));
     const context = { storyId: params.storyId, runId: params.workflowId };
+    const printPrefix = params.printPrefix ?? `${params.storyId}/print`;
     try {
       logger.info(`Starting print generation for story ${params.storyId}`, {
         generateCMYK: params.generateCMYK || false,
@@ -449,13 +451,13 @@ export class PrintGenerationHandler implements WorkflowStepHandler<
       await logPrintMemory('pdf_upload_started', context);
       // Upload post-processed interior PDF
       const interiorPdfUrl = await this.storageService.uploadFile(
-        `${params.storyId}/print/interior.pdf`,
+        `${printPrefix}/interior.pdf`,
         await readFile(printResult.interiorPdfPath),
         'application/pdf',
       );
 
       const coverPdfUrl = await this.storageService.uploadFile(
-        `${params.storyId}/print/cover.pdf`,
+        `${printPrefix}/cover.pdf`,
         await readFile(printResult.coverPdfPath),
         'application/pdf',
       );
@@ -473,12 +475,12 @@ export class PrintGenerationHandler implements WorkflowStepHandler<
       // Upload CMYK PDFs if they were generated
       if (printResult.interiorCmykPdfPath && printResult.coverCmykPdfPath) {
         const interiorCmykUrl = await this.storageService.uploadFile(
-          `${params.storyId}/print/interior_cmyk.pdf`,
+          `${printPrefix}/interior_cmyk.pdf`,
           await readFile(printResult.interiorCmykPdfPath),
           'application/pdf',
         );
         const coverCmykUrl = await this.storageService.uploadFile(
-          `${params.storyId}/print/cover_cmyk.pdf`,
+          `${printPrefix}/cover_cmyk.pdf`,
           await readFile(printResult.coverCmykPdfPath),
           'application/pdf',
         );
@@ -497,13 +499,13 @@ export class PrintGenerationHandler implements WorkflowStepHandler<
       const coverHtmlBuffer = Buffer.from(coverHtml, 'utf-8');
 
       await this.storageService.uploadFile(
-        `${params.storyId}/print/interior.html`,
+        `${printPrefix}/interior.html`,
         interiorHtmlBuffer,
         'text/html',
       );
 
       await this.storageService.uploadFile(
-        `${params.storyId}/print/cover.html`,
+        `${printPrefix}/cover.html`,
         coverHtmlBuffer,
         'text/html',
       );

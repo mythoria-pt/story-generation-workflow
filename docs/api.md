@@ -414,3 +414,11 @@ Safety-blocked image requests always include extra metadata:
 ```
 
 Need schemas or examples? Use `docs/openapi.yaml` (regenerated 2025‑11‑16) as the source of truth for request/response contracts.
+
+## Direct-payment job integration
+
+Text edit, image edit and translation jobs accept optional `directJobId` values supplied by WebApp. Terminal direct-job outcomes are reported to `/api/sgw-webhooks/direct-edit` using the existing WebApp webhook secret; WebApp can also reconcile through authenticated polling. Job tracking is in memory, so do not treat it as a durable ledger. The [cross-service guide](../../docs/DIRECT_PAYMENTS.md) describes the default-off rollout.
+
+### Premium library copies · 14 December 2026
+
+New copies created by `POST /internal/premium/stories/:storyId/copy` carry a top-level `features.isCopy` flag alongside the existing premium marker. The WebApp uses it for the library badge. The purchased edition, source title, private default and idempotent response are unchanged. Existing copies without the flag are left as they are.

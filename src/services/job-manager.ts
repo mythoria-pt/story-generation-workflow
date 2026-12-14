@@ -3,6 +3,7 @@
  * Handles async job tracking with simulated progress for AI editing operations
  */
 
+import { notifyDirectEdit } from './direct-edit.js';
 import { randomUUID } from 'crypto';
 import { logger } from '@/config/logger.js';
 
@@ -14,6 +15,7 @@ export interface Job {
   id: string;
   type: JobType;
   status: JobStatus;
+  direct?: boolean;
   progress: number; // 0-100
   result?: any;
   error?: string;
@@ -46,11 +48,18 @@ class JobManager {
   /**
    * Create a new job and start progress simulation
    */
-  createJob(type: JobType, metadata: Job['metadata'], estimatedDuration: number): string {
-    const jobId = randomUUID();
+  createJob(
+    type: JobType,
+    metadata: Job['metadata'],
+    estimatedDuration: number,
+    directJobId?: string,
+  ): string {
+    const jobId = directJobId || randomUUID();
+    if (this.jobs.has(jobId)) throw new Error('Duplicate job');
 
     const job: Job = {
       id: jobId,
+      ...(directJobId && { direct: true }),
       type,
       status: 'pending',
       progress: 0,
@@ -86,6 +95,7 @@ class JobManager {
     const job = this.jobs.get(jobId);
     if (!job) return;
 
+    if (job.direct && (job.status === 'completed' || job.status === 'failed')) return;
     job.status = status;
     if (result) job.result = result;
     if (error) job.error = error;
@@ -94,6 +104,7 @@ class JobManager {
     if (status === 'completed' || status === 'failed') {
       job.progress = status === 'completed' ? 100 : job.progress;
       this.stopProgressSimulation(jobId);
+      if (job.direct) void notifyDirectEdit({ jobId, status, result });
     }
 
     this.jobs.set(jobId, job);

@@ -45,7 +45,7 @@ pwsh -NoProfile -Command "npm run dev"
 ```
 
 - Want type safety? `npm run typecheck`. Build and type checking use the TypeScript 7 CLI via `typescript-native`. Keep the `typescript` package on TypeScript 6 while Jest and ESLint require its JavaScript compiler API.
-- Jest unit tests? `npm test` (see `src/tests/setup.ts`). The npm overrides for Jest and `test-exclude` pin patched `glob` and `minimatch` versions. Remove them once the upstream dependency ranges resolve to patched releases.
+- Jest unit tests? `npm test` (see `src/tests/setup.ts`). Match the Jest preset to the CommonJS output of `tsconfig.test.json` so the coverage collector uses the same module mode. The npm overrides for Jest and `test-exclude` pin patched `glob` and `minimatch` versions. Remove them once the upstream dependency ranges resolve to patched releases.
 - Lint/format? `npm run lint`, `npm run format`.
 
 ### Database + schema
@@ -126,6 +126,8 @@ Paid physical-order proof generation uses the API-key-protected `POST /internal/
 
 The A5 Lulu paperback front illustration extends through the bleed. Review embedded lettering against the trim and safe-area guides when validating the final cover.
 
+Self-print PDF recovery signs only the archive tied to the funded request. See [customer PDF recovery](docs/print.md#customer-pdf-recovery) for archive and notification compatibility.
+
 ## Premium illustrated books
 
 See [premium-books.md](docs/premium-books.md) for the saved book marker, private storage, image configuration, same-run operator recovery and spread correction contract. Keep each spread’s canonical text and artwork derivatives under the same immutable published revision.
@@ -139,3 +141,7 @@ The optional frozen `generationDesignVersion` selects cover treatment and stage 
 ## Live voice routing
 
 Deploy the same SGW image to the API and separate interview gateway. Both need the paid Gemini API key for global Gemini 4 Live and Vertex EU prediction access for Gemini 3.8 Live setup fallback. See [the voice runbook](docs/biographer.md). Never log provider error payloads, audio or credentials.
+
+## Direct payments integration
+
+WebApp owns payment and entitlement decisions; its direct-payments switch defaults off. SGW accepts an optional `directJobId` for text edits, image edits and translations, reports terminal outcomes to the WebApp, and supports reconciliation through authenticated polling. Protected self-print dispatch verifies its WebApp funding request and preserves the reserved payload for recovery. See the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md); local implementation does not authorize production migration, deployment or activation.

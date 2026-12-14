@@ -33,6 +33,10 @@ Development loads `.env.local` followed by `.env`. Jest loads optional synthetic
 
 All commands run through `npm run` wrappers so they pick up the repo’s tsconfig + path aliasing.
 
+Run `npm ci` on Node.js 24.18.1 before checking a release. Run `npm run format`, `npm run lint`, `npm run typecheck`, `npm run build`, and `npm test -- --runInBand`. Use `npm run env:validate` and `npm run env:parity` to verify local configuration, then `npm run i18n:keys` and `npm run i18n:parity` to check prompt locales. `npm audit` and `npm ls --all` check the installed dependency tree.
+
+The build and type check use TypeScript 7 through `typescript-native`. Jest and the ESLint TypeScript parser still need the TypeScript 6 JavaScript compiler API. Keep `@types/node` on major 24 to match the runtime. Helmet 9 uses the service's default security headers. Puppeteer 26 renders print PDFs with Chrome installed by the runtime image. When updating either Chrome or Puppeteer, render a sample PDF before deploying.
+
 ## Database & schema
 
 - **Story DB migrations** live in `../mythoria-webapp/drizzle`. Keep that repo adjacent and run `npm run schema:sync` (see `scripts/sync-schema.ps1`) before editing `src/db/schema/*`. SGW only consumes the generated types.

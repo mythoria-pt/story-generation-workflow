@@ -22,6 +22,14 @@ const sendStoryPrintInstructionsEmailMock = jest.fn();
 const renderPremiumSelfPrintMock = jest.fn();
 const signPremiumSelfPrintMock = jest.fn();
 const selectProductRequestMock = jest.fn();
+const signStandardSelfPrintMock = jest.fn();
+
+jest.mock('@/services/standard-self-print.js', () => ({
+  ...jest.requireActual<typeof import('@/services/standard-self-print.js')>(
+    '@/services/standard-self-print.js',
+  ),
+  signStandardSelfPrint: signStandardSelfPrintMock,
+}));
 
 jest.mock('@/services/premium-self-print.js', () => ({
   ...jest.requireActual<typeof import('@/services/premium-self-print.js')>(
@@ -122,6 +130,21 @@ describe('print routers', () => {
     queueReference: `premium-self-print:v1:${premiumRevision}:100:${pin.manifest.sha256}:100:1`,
   };
 
+  it('only serves a completed PDF run to its purchaser', async () => {
+    resolveMock(selectProductRequestMock as jest.Mock, [{ ...product, status: 'completed' }]);
+    resolveMock(runsGetRunMock, { status: 'completed', storyId: premiumStoryId });
+    resolveMock(signStandardSelfPrintMock as jest.Mock, null);
+    const body = { storyId: premiumStoryId, runId: premiumRunId, authorId: ownerId };
+    const get = () => request(app).post('/print/self-service/downloads');
+    await get()
+      .send({ ...body, authorId: premiumRunId })
+      .expect(404);
+    expect(signStandardSelfPrintMock).not.toHaveBeenCalled();
+    const response = await get().send(body).expect(200);
+    expect(response.body).toEqual({ files: null });
+    expect(signStandardSelfPrintMock).toHaveBeenCalledWith(premiumStoryId, premiumRunId);
+  });
+
   it('reserves the owner’s exact published source before starting the print workflow', async () => {
     const current = '00000000-0000-4000-8000-000000000102';
     resolveMock(selectProductRequestMock as jest.Mock, [product]);
@@ -208,6 +231,55 @@ describe('print routers', () => {
     expect(JSON.parse(Buffer.from(event.data.message.data, 'base64').toString())).toMatchObject({
       delivery: preservedDelivery,
     });
+  });
+
+  it('retains a standard paid dispatch on transport failure and retries its original delivery', async () => {
+    resolveMock(storyGetStoryMock, {
+      authorId: ownerId,
+      authorEmail: 'owner@example.com',
+      status: 'published',
+      features: {},
+    });
+    resolveMock(selectProductRequestMock as jest.Mock, [{ runId: premiumRunId }]);
+    resolveMock(runsReserveRunMock, { reserved: true, run: { status: 'queued' } });
+    (workflowsExecuteMock as jest.Mock<() => Promise<string>>).mockRejectedValueOnce(
+      new Error('Workflow response lost'),
+    );
+    const submit = (recipientEmail: string) =>
+      request(app)
+        .post('/print/self-service')
+        .send({
+          storyId: premiumStoryId,
+          workflowId: premiumRunId,
+          recipientEmail,
+          metadata: {
+            requestSource: 'webapp',
+            protectDispatch: true,
+            requestedByAuthorId: ownerId,
+          },
+        });
+
+    await submit('first@example.com').expect(500);
+    expect(runsUpdateRunMock).not.toHaveBeenCalled();
+    const metadata = runsReserveRunMock.mock.calls[0]?.[2];
+    expect(metadata).toMatchObject({
+      selfPrintDispatch: {
+        runId: premiumRunId,
+        delivery: { recipients: [{ email: 'owner@example.com' }, { email: 'first@example.com' }] },
+      },
+    });
+    resolveMock(runsReserveRunMock, { reserved: false, run: { status: 'queued', metadata } });
+    resolveMock(runsServiceMock.reclaimSelfPrintDispatch as jest.Mock, true);
+    resolveMock(workflowsExecuteMock, 'execution-123');
+    await submit('changed@example.com')
+      .expect(202)
+      .expect(({ body }) =>
+        expect(body.recipients).toEqual(['owner@example.com', 'first@example.com']),
+      );
+    expect(runsServiceMock.linkSelfPrintExecution).toHaveBeenCalledWith(
+      premiumRunId,
+      'execution-123',
+    );
   });
 
   it('renders from the stored pin and signs only the completed run’s delivery', async () => {

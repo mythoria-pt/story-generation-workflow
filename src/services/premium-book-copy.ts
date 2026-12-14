@@ -165,7 +165,7 @@ export async function duplicatePremiumBook(
       chapterCount: source.chapterCount,
       status: 'published',
       isPublic: false,
-      features: { premiumBook: { ...marker, revision: copyRevision, manifest } },
+      features: { isCopy: true, premiumBook: { ...marker, revision: copyRevision, manifest } },
     })
     .onConflictDoNothing({ target: stories.storyId });
   return { storyId };

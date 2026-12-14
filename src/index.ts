@@ -1,3 +1,4 @@
+import { attachUsageContext } from '@/services/usage-context.js';
 import express from 'express';
 import helmet from 'helmet';
 import { Server } from 'http';
@@ -16,6 +17,7 @@ app.use(helmet());
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(attachUsageContext);
 
 // Health check endpoint
 app.get('/health', async (_req, res) => {

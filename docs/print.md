@@ -182,6 +182,14 @@ The exporter renders the square hardcover interior and single-spread cover, chec
 
 The completion notification signs the exact saved generations for seven days and sends the download links through Notification Engine. The SGW runtime signer needs `iam.serviceAccounts.signBlob` on its signing service account and read access to the private premium bucket. Before enabling customer access in a rollout, verify signed downloads from an actual Cloud Run revision and deploy Notification Engine's signed-link contract. If signing fails, the existing delivery status records the failure separately from completion of the export. Replaying the authenticated notification step for that run signs fresh links and preserves the delivery event identity.
 
+## Customer PDF recovery
+
+Standard paid self-print runs write the cover and interior to `{storyId}/print/runs/{runId}/`, including any accepted QA fix. The notification step stages the selected pair and its generation checkpoint under `{storyId}/self-print/{runId}/` in `PREMIUM_BOOK_BUCKET`. It uses attachments when the CMYK pair fits the estimated encoded message limit. Oversized pairs and RGB-only pairs use generation-bound seven-day links. Deploy Notification Engine's `standardDownloads` support before SGW.
+
+The API-key-protected `POST /print/self-service/downloads` accepts `storyId`, `runId` and purchaser `authorId` from WebApp. It checks the completed funded request and signs the exact archived pair for five minutes. Premium recovery uses the purchased revision from the completed run and validates its saved edition before signing. Historical standard requests using mutable story-level files have no verified archive. Their customer page directs customers to the original email or support. Neither recovery path generates another PDF or dispatches print work.
+
+For standard local printing, the interior uses A5 (148 × 210 mm) pages with zero extra bleed in the renderer's paper configuration. The cover is a single back, spine and front spread sized separately. Ask the printer to confirm trim, bleed, paper and binding against its template. A printed proof is required to assess physical quality. This format and the premium square self-print format are separate from physical-order proof and supplier templates.
+
 ## Lulu Print PDF Profile & Preflight Details
 
 - `flattenForLulu(inputPath, outputPath, resolutionPpi = 300)` invokes Ghostscript with `-sProcessColorModel=DeviceRGB`, `-sColorConversionStrategy=RGB`, `-dSubsetFonts=true`, `-dEmbedAllFonts=true`, `-dDownsampleColorImages=true`, `-dDownsampleGrayImages=false`, `-dDownsampleMonoImages=false`, producing PDF 1.3 (`-dCompatibilityLevel=1.3`).

@@ -33,6 +33,7 @@ const router = Router();
 
 // Request schemas
 const TextEditJobSchema = z.object({
+  directJobId: z.string().uuid().optional(),
   storyId: z.string().min(1),
   userRequest: z.string().min(1).max(2000),
   scope: z.enum(['chapter', 'story']).optional().default('chapter'),
@@ -49,6 +50,7 @@ const gcsOrHttpUrl = z.string().refine(
 
 const ImageEditJobSchema = z
   .object({
+    directJobId: z.string().uuid().optional(),
     storyId: z.string().min(1),
     imageUrl: gcsOrHttpUrl,
     imageType: z.enum(['cover', 'backcover', 'chapter']),
@@ -80,6 +82,7 @@ const ImageEditJobSchema = z
   });
 
 const TranslationJobSchema = z.object({
+  directJobId: z.string().uuid().optional(),
   storyId: z.string().min(1),
   targetLocale: z.enum([
     'en-US',
@@ -129,7 +132,9 @@ async function getChapterJobStory(storyId: string, res: Response) {
  */
 router.post('/text-edit', async (req, res) => {
   try {
-    const { storyId, userRequest, scope, chapterNumber } = TextEditJobSchema.parse(req.body);
+    const { directJobId, storyId, userRequest, scope, chapterNumber } = TextEditJobSchema.parse(
+      req.body,
+    );
 
     if (!(await getChapterJobStory(storyId, res))) return;
 
@@ -168,7 +173,23 @@ router.post('/text-edit', async (req, res) => {
     }
 
     // Create job
-    const jobId = jobManager.createJob('text_edit', metadata, estimatedDuration);
+    const existing = directJobId && jobManager.getJob(directJobId);
+    if (existing) {
+      if (
+        existing.type !== 'text_edit' ||
+        existing.metadata?.storyId !== storyId ||
+        !existing.direct
+      ) {
+        return sendErrorResponse(res, 409, 'Operation already assigned');
+      }
+      res.json({
+        success: true,
+        jobId: existing.id,
+        estimatedDuration: existing.estimatedDuration,
+      });
+      return;
+    }
+    const jobId = jobManager.createJob('text_edit', metadata, estimatedDuration, directJobId);
 
     // Start processing in background
     const jobParams: any = {
@@ -220,6 +241,7 @@ router.post('/text-edit', async (req, res) => {
 router.post('/image-edit', async (req, res) => {
   try {
     const {
+      directJobId,
       storyId,
       imageUrl,
       imageType,
@@ -258,7 +280,23 @@ router.post('/image-edit', async (req, res) => {
     }
 
     // Create job
-    const jobId = jobManager.createJob('image_edit', metadata, estimatedDuration);
+    const existing = directJobId && jobManager.getJob(directJobId);
+    if (existing) {
+      if (
+        existing.type !== 'image_edit' ||
+        existing.metadata?.storyId !== storyId ||
+        !existing.direct
+      ) {
+        return sendErrorResponse(res, 409, 'Operation already assigned');
+      }
+      res.json({
+        success: true,
+        jobId: existing.id,
+        estimatedDuration: existing.estimatedDuration,
+      });
+      return;
+    }
+    const jobId = jobManager.createJob('image_edit', metadata, estimatedDuration, directJobId);
 
     // Start processing in background
     const jobParams: any = {
@@ -311,7 +349,7 @@ router.post('/image-edit', async (req, res) => {
  */
 router.post('/translate-text', async (req, res) => {
   try {
-    const { storyId, targetLocale } = TranslationJobSchema.parse(req.body);
+    const { directJobId, storyId, targetLocale } = TranslationJobSchema.parse(req.body);
 
     const story = await getChapterJobStory(storyId, res);
     if (!story) return;
@@ -340,7 +378,23 @@ router.post('/translate-text', async (req, res) => {
       targetLocale,
     };
 
-    const jobId = jobManager.createJob('text_translate', metadata, estimatedDuration);
+    const existing = directJobId && jobManager.getJob(directJobId);
+    if (existing) {
+      if (
+        existing.type !== 'text_translate' ||
+        existing.metadata?.storyId !== storyId ||
+        !existing.direct
+      ) {
+        return sendErrorResponse(res, 409, 'Operation already assigned');
+      }
+      res.json({
+        success: true,
+        jobId: existing.id,
+        estimatedDuration: existing.estimatedDuration,
+      });
+      return;
+    }
+    const jobId = jobManager.createJob('text_translate', metadata, estimatedDuration, directJobId);
 
     // Start background processing
     processTranslationJob(jobId, { storyId, targetLocale }).catch((error: any) => {
@@ -580,6 +634,7 @@ router.get('/:jobId', async (req, res) => {
       job: {
         id: job.id,
         type: job.type,
+        ...(job.direct && { direct: true }),
         status: job.status,
         progress: job.progress,
         elapsedTime,

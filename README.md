@@ -50,3 +50,7 @@ For automation guidance refer to `AGENTS.md`; for route-level implementation det
 ## Referral platform v1 (2026-09-09)
 
 See the [referral implementation and operations guide](docs/referrals.md) for this service's responsibilities, updated contracts, configuration, schema ownership and validation. The feature is implemented locally; production migration, deployment and pilot activation require their separate rollout checkpoints.
+
+## Direct payments integration
+
+WebApp owns payment and entitlement decisions; its direct-payments switch defaults off. SGW accepts an optional `directJobId` for text edits, image edits and translations, reports terminal outcomes to the WebApp, and supports reconciliation through authenticated polling. Protected self-print dispatch verifies its WebApp funding request and preserves the reserved payload for recovery. See the [shared direct-payments guide](../docs/DIRECT_PAYMENTS.md); local implementation does not authorize production migration, deployment or activation.
