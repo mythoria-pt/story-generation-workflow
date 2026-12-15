@@ -12,7 +12,6 @@ import { PromptService } from '@/services/prompt.js';
 import { PrintService } from '@/services/print.js';
 import {
   buildIssueComparisonKey,
-  buildChapterLayoutOverrideAttempts,
   buildChapterRanges,
   buildIssueKey,
   buildManualNextSteps,
@@ -22,13 +21,12 @@ import {
   detectSafeZoneViolations,
   detectSparseChapterEndings,
   detectUnexpectedBlankPages,
-  evaluateAutoFixCandidate,
   extractSparseChapterNumbers,
   extractCoverSignals,
   extractMarginSnapshot,
   findChapterStartPages,
-  getMinimumMarginMM,
-  type AutoFixCandidateAssessment,
+  omitPageFolios,
+  searchChapterLayouts,
   type ChapterPageReference,
   type PageTextEntry,
 } from '@/services/print-quality-rules.js';
@@ -45,7 +43,7 @@ import type {
   PrintQaReport,
 } from '@/types/print-quality.js';
 
-interface DeterministicAnalysis {
+export interface DeterministicAnalysis {
   totalInteriorPages: number;
   pageTexts: PageTextEntry[];
   imagePages: Set<number>;
@@ -438,7 +436,7 @@ export class PrintQualityService {
 
   async runDeterministicChecks(
     storyData: any,
-    assets: Pick<RuntimeAssets, 'interiorPdfBuffer' | 'interiorHtml' | 'coverHtml'>,
+    assets: Pick<RuntimeAssets, 'interiorPdfBuffer' | 'interiorHtml'> & { coverHtml?: string },
   ): Promise<DeterministicAnalysis> {
     logger.debug('Print QA deterministic checks started', {
       chapterCount: storyData.chapters?.length ?? 0,
@@ -499,7 +497,8 @@ export class PrintQualityService {
     }
 
     const chapterRanges = buildChapterRanges(chapterStarts, pdfArtifacts.totalPages);
-    const sparseEndings = detectSparseChapterEndings(pdfArtifacts.pageTexts, chapterRanges);
+    const pageBodyTexts = omitPageFolios(pdfArtifacts.pageTexts);
+    const sparseEndings = detectSparseChapterEndings(pageBodyTexts, chapterRanges);
     logger.debug('Print QA sparse ending detection completed', {
       sparseEndingCount: sparseEndings.length,
     });
@@ -522,7 +521,7 @@ export class PrintQualityService {
       passes.push('No sparse chapter-ending pages were detected.');
     }
 
-    const blankPages = detectUnexpectedBlankPages(pdfArtifacts.pageTexts, pdfArtifacts.imagePages);
+    const blankPages = detectUnexpectedBlankPages(pageBodyTexts, pdfArtifacts.imagePages);
     logger.debug('Print QA blank page detection completed', {
       blankPageCount: blankPages.length,
       blankPages,
@@ -583,39 +582,43 @@ export class PrintQualityService {
       passes.push(`All detected chapter margins stay at or above ${MINIMUM_SAFE_MARGIN_MM}mm.`);
     }
 
-    const coverSignals = extractCoverSignals(assets.coverHtml);
-    if (!coverSignals.hasLogo) {
-      criticalErrors.push({
-        code: 'cover_logo_missing',
-        severity: 'critical',
-        message: 'The cover HTML is missing the Mythoria logo on the back cover.',
-        suggestedFix:
-          'Restore the Mythoria logo on the back cover before submitting the PDF for print.',
-      });
-    }
-    if (!coverSignals.hasQrCode) {
-      criticalErrors.push({
-        code: 'cover_qr_missing',
-        severity: 'critical',
-        message: 'The cover HTML is missing the QR code on the back cover.',
-        suggestedFix: 'Restore the QR code on the back cover before submitting the PDF for print.',
-      });
-    }
+    if (assets.coverHtml !== undefined) {
+      const coverSignals = extractCoverSignals(assets.coverHtml);
+      if (!coverSignals.hasLogo) {
+        criticalErrors.push({
+          code: 'cover_logo_missing',
+          severity: 'critical',
+          message: 'The cover HTML is missing the Mythoria logo on the back cover.',
+          suggestedFix:
+            'Restore the Mythoria logo on the back cover before submitting the PDF for print.',
+        });
+      }
+      if (!coverSignals.hasQrCode) {
+        criticalErrors.push({
+          code: 'cover_qr_missing',
+          severity: 'critical',
+          message: 'The cover HTML is missing the QR code on the back cover.',
+          suggestedFix:
+            'Restore the QR code on the back cover before submitting the PDF for print.',
+        });
+      }
 
-    if (pdfArtifacts.totalPages < 60 && coverSignals.spineText.length > 0) {
-      criticalErrors.push({
-        code: 'spine_text_not_allowed',
-        severity: 'critical',
-        message: 'The cover spine contains text even though the interior has fewer than 60 pages.',
-        details: {
-          totalInteriorPages: pdfArtifacts.totalPages,
-          spineText: coverSignals.spineText,
-        },
-        suggestedFix:
-          'Remove the spine text for low-page-count books so the cover remains legible after trimming and binding.',
-      });
-    } else {
-      passes.push('The cover spine policy matches the current interior page count.');
+      if (pdfArtifacts.totalPages < 60 && coverSignals.spineText.length > 0) {
+        criticalErrors.push({
+          code: 'spine_text_not_allowed',
+          severity: 'critical',
+          message:
+            'The cover spine contains text even though the interior has fewer than 60 pages.',
+          details: {
+            totalInteriorPages: pdfArtifacts.totalPages,
+            spineText: coverSignals.spineText,
+          },
+          suggestedFix:
+            'Remove the spine text for low-page-count books so the cover remains legible after trimming and binding.',
+        });
+      } else {
+        passes.push('The cover spine policy matches the current interior page count.');
+      }
     }
 
     logger.debug('Print QA deterministic checks completed', {
@@ -652,9 +655,8 @@ export class PrintQualityService {
     }
 
     const generateCMYK = !!params.baselineAssets.printResult.interiorCmykPdfUrl;
-    let attemptIndex = 0;
-    let remainingRenderBudget = MAX_AUTO_FIX_RENDER_ATTEMPTS;
-    let currentAcceptedAttempt: GeneratedAttempt = {
+    const coverCmykGenerated = !!params.baselineAssets.printResult.coverCmykPdfUrl;
+    const baseline: GeneratedAttempt = {
       attemptIndex: 0,
       strategy: 'baseline',
       layoutOverrides: {},
@@ -668,273 +670,58 @@ export class PrintQualityService {
       interiorCmykBuffer: null,
       analysis: params.baselineAnalysis,
     };
-    const seenBaselineSignatures = new Set<string>([
-      buildAutoFixBaselineSignature(currentAcceptedAttempt),
-    ]);
-
-    while (remainingRenderBudget > 0) {
-      const unresolvedSparseChapterNumbers = extractSparseChapterNumbers(
-        currentAcceptedAttempt.analysis.criticalErrors,
-      );
-
-      if (unresolvedSparseChapterNumbers.length === 0) {
-        break;
-      }
-
-      const attempts = buildChapterLayoutOverrideAttempts({
-        currentProfileLevels: currentAcceptedAttempt.profileLevels,
-        unresolvedChapterNumbers: unresolvedSparseChapterNumbers,
-      });
-      if (attempts.length === 0) {
-        break;
-      }
-
-      const baselineCriticalIssueComparisonKeys =
-        currentAcceptedAttempt.analysis.criticalErrors.map(buildIssueComparisonKey);
-      let acceptedCandidateThisPass = false;
-      for (const attempt of attempts) {
-        if (remainingRenderBudget <= 0) {
-          break;
-        }
-
-        attemptIndex += 1;
-        remainingRenderBudget -= 1;
-
+    const { selected, attempted } = await searchChapterLayouts({
+      baseline,
+      limit: MAX_AUTO_FIX_RENDER_ATTEMPTS,
+      minimumSafeMarginMM: MINIMUM_SAFE_MARGIN_MM,
+      issues: ({ analysis }) => analysis.criticalErrors,
+      render: async (attempt, attemptIndex) => {
         const attemptDir = join(params.tempDir, `attempt-${attemptIndex}`);
         await mkdir(attemptDir, { recursive: true });
-
-        const interiorOutputPath = join(attemptDir, 'interior.pdf');
-        logger.debug('Print QA sparse auto-fix candidate started', {
-          storyId: params.storyId,
-          attemptIndex,
-          strategy: attempt.strategy,
-          layoutStrategies: attempt.layoutStrategies,
-          profileLevels: attempt.profileLevels,
-          baselineSparseChapters: unresolvedSparseChapterNumbers,
-          remainingRenderBudget,
-        });
-
-        const interiorVariant = await this.printService.generateInteriorVariant(
+        const variant = await this.printService.generateInteriorVariant(
           params.storyData,
-          interiorOutputPath,
-          {
-            chapterLayoutOverrides: attempt.layoutOverrides,
-          },
+          join(attemptDir, 'interior.pdf'),
+          { chapterLayoutOverrides: attempt.layoutOverrides },
         );
-
-        const interiorPdfBuffer = await readFile(interiorVariant.interiorPdfPath);
-        const attemptPrintResult = await this.buildStablePrintUrls(params.printPrefix, {
-          interiorCmykGenerated: false,
-          coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
-        });
-
-        const analysis = await this.runDeterministicChecks(params.storyData, {
-          ...params.baselineAssets,
-          interiorPdfBuffer,
-          interiorHtml: interiorVariant.interiorHtml,
-        });
-
-        const candidateAssessment: AutoFixCandidateAssessment = {
+        const interiorPdfBuffer = await readFile(variant.interiorPdfPath);
+        return {
+          ...attempt,
           attemptIndex,
-          strategy: attempt.strategy,
-          layoutOverrides: attempt.layoutOverrides,
-          layoutStrategies: attempt.layoutStrategies,
-          profileLevels: attempt.profileLevels,
-          criticalIssueComparisonKeys: analysis.criticalErrors.map(buildIssueComparisonKey),
-          sparseChapterNumbers: extractSparseChapterNumbers(analysis.criticalErrors),
-          minMarginMM: getMinimumMarginMM(attempt.layoutOverrides),
-          aggressionScore: attempt.aggressionScore,
-        };
-
-        const evaluation = evaluateAutoFixCandidate({
-          baselineCriticalIssueComparisonKeys,
-          baselineSparseChapterNumbers: unresolvedSparseChapterNumbers,
-          candidate: candidateAssessment,
-          minimumSafeMarginMM: MINIMUM_SAFE_MARGIN_MM,
-        });
-
-        logger.debug('Print QA sparse auto-fix candidate evaluated', {
-          storyId: params.storyId,
-          attemptIndex: evaluation.candidate.attemptIndex,
-          strategy: evaluation.candidate.strategy,
-          layoutStrategies: evaluation.candidate.layoutStrategies,
-          profileLevels: evaluation.candidate.profileLevels,
-          baselineSparseChapters: unresolvedSparseChapterNumbers,
-          candidateSparseChapters: evaluation.candidate.sparseChapterNumbers,
-          resolvedSparseIssueCount: evaluation.resolvedSparseIssueCount,
-          remainingSparseIssueCount: evaluation.remainingSparseIssueCount,
-          newCriticalIssueKeys: evaluation.newCriticalIssueKeys,
-          rejectionReasons: evaluation.rejectionReasons,
-          minMarginMM: evaluation.candidate.minMarginMM,
-          acceptedAsBaseline: evaluation.qualifies,
-        });
-
-        if (!evaluation.qualifies) {
-          logger.debug('Print QA sparse auto-fix candidate rejected', {
-            storyId: params.storyId,
-            attemptIndex,
-            strategy: attempt.strategy,
-            rejectionReasons: evaluation.rejectionReasons,
-            baselineSparseChapters: unresolvedSparseChapterNumbers,
-            candidateSparseChapters: evaluation.candidate.sparseChapterNumbers,
-          });
-          await rm(attemptDir, { recursive: true, force: true });
-          continue;
-        }
-
-        const nextAcceptedAttempt: GeneratedAttempt = {
-          attemptIndex,
-          strategy: attempt.strategy,
-          layoutOverrides: attempt.layoutOverrides,
-          layoutStrategies: attempt.layoutStrategies,
-          profileLevels: attempt.profileLevels,
-          aggressionScore: attempt.aggressionScore,
-          printResult: attemptPrintResult,
-          interiorPdfPath: interiorVariant.interiorPdfPath,
+          printResult: await this.buildStablePrintUrls(params.printPrefix, {
+            interiorCmykGenerated: false,
+            coverCmykGenerated,
+          }),
+          interiorPdfPath: variant.interiorPdfPath,
           interiorPdfBuffer,
-          interiorHtml: interiorVariant.interiorHtml,
+          interiorHtml: variant.interiorHtml,
           interiorCmykBuffer: null,
-          analysis,
+          analysis: await this.runDeterministicChecks(params.storyData, {
+            ...params.baselineAssets,
+            interiorPdfBuffer,
+            interiorHtml: variant.interiorHtml,
+          }),
         };
-
-        const nextBaselineSignature = buildAutoFixBaselineSignature(nextAcceptedAttempt);
-        if (seenBaselineSignatures.has(nextBaselineSignature)) {
-          logger.warn('Print QA sparse auto-fix detected a repeated baseline state', {
-            storyId: params.storyId,
-            acceptedAttemptIndex: nextAcceptedAttempt.attemptIndex,
-            strategy: nextAcceptedAttempt.strategy,
-            fixedChapterNumbers: Object.keys(nextAcceptedAttempt.layoutOverrides).map((value) =>
-              parseInt(value, 10),
-            ),
-            remainingSparseChapters: extractSparseChapterNumbers(
-              nextAcceptedAttempt.analysis.criticalErrors,
-            ),
-            remainingRenderBudget,
-          });
-          await rm(attemptDir, { recursive: true, force: true });
-          const finalizedAttempt = await this.finalizeAcceptedAttempt({
-            storyId: params.storyId,
-            printPrefix: params.printPrefix,
-            storyData: params.storyData,
-            acceptedAttempt: currentAcceptedAttempt,
-            generateCMYK,
-            coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
-          });
-          return finalizedAttempt?.attemptIndex ? finalizedAttempt : null;
-        }
-
-        if (currentAcceptedAttempt.interiorPdfPath) {
-          await rm(dirname(currentAcceptedAttempt.interiorPdfPath), {
-            recursive: true,
-            force: true,
-          });
-        }
-        currentAcceptedAttempt = nextAcceptedAttempt;
-        seenBaselineSignatures.add(nextBaselineSignature);
-        acceptedCandidateThisPass = true;
-
-        const remainingSparseChapters = extractSparseChapterNumbers(
-          nextAcceptedAttempt.analysis.criticalErrors,
-        );
-
-        if (remainingSparseChapters.length === 0) {
-          logger.info('Print QA sparse auto-fix fully resolved all target chapters early', {
-            storyId: params.storyId,
-            acceptedAttemptIndex: nextAcceptedAttempt.attemptIndex,
-            strategy: nextAcceptedAttempt.strategy,
-            fixedChapterNumbers: Object.keys(nextAcceptedAttempt.layoutOverrides).map((value) =>
-              parseInt(value, 10),
-            ),
-            totalAttemptsUsed: attemptIndex,
-            remainingRenderBudget,
-          });
-
-          return await this.finalizeAcceptedAttempt({
-            storyId: params.storyId,
-            printPrefix: params.printPrefix,
-            storyData: params.storyData,
-            acceptedAttempt: currentAcceptedAttempt,
-            generateCMYK,
-            coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
-          });
-        }
-
-        logger.info('Print QA sparse auto-fix advanced internal baseline', {
-          storyId: params.storyId,
-          acceptedAttemptIndex: nextAcceptedAttempt.attemptIndex,
-          strategy: nextAcceptedAttempt.strategy,
-          fixedChapterNumbers: Object.keys(nextAcceptedAttempt.layoutOverrides).map((value) =>
-            parseInt(value, 10),
-          ),
-          remainingSparseChapters,
-          remainingRenderBudget,
-        });
-        break;
-      }
-
-      if (!acceptedCandidateThisPass) {
-        logger.debug('Print QA sparse auto-fix exhausted current baseline candidates', {
-          storyId: params.storyId,
-          baselineSparseChapters: unresolvedSparseChapterNumbers,
-          remainingRenderBudget,
-        });
-        break;
-      }
-    }
-
-    const unresolvedSparseChapterNumbers = extractSparseChapterNumbers(
-      currentAcceptedAttempt.analysis.criticalErrors,
-    );
-    if (unresolvedSparseChapterNumbers.length === 0 && currentAcceptedAttempt.attemptIndex > 0) {
-      const finalizedAttempt = await this.finalizeAcceptedAttempt({
-        storyId: params.storyId,
-        printPrefix: params.printPrefix,
-        storyData: params.storyData,
-        acceptedAttempt: currentAcceptedAttempt,
-        generateCMYK,
-        coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
-      });
-
-      logger.info('Print QA sparse auto-fix fully resolved all target chapters', {
-        storyId: params.storyId,
-        fixedChapterNumbers: Object.keys(finalizedAttempt.layoutOverrides).map((value) =>
-          parseInt(value, 10),
-        ),
-        totalAttemptsUsed: attemptIndex,
-      });
-      return finalizedAttempt;
-    }
-
-    if (currentAcceptedAttempt.attemptIndex > 0) {
-      const finalizedAttempt = await this.finalizeAcceptedAttempt({
-        storyId: params.storyId,
-        printPrefix: params.printPrefix,
-        storyData: params.storyData,
-        acceptedAttempt: currentAcceptedAttempt,
-        generateCMYK,
-        coverCmykGenerated: !!params.baselineAssets.printResult.coverCmykPdfUrl,
-      });
-
-      logger.info('Print QA sparse auto-fix promoted best safe partial improvement', {
-        storyId: params.storyId,
-        fixedChapterNumbers: Object.keys(finalizedAttempt.layoutOverrides).map((value) =>
-          parseInt(value, 10),
-        ),
-        remainingSparseChapters: unresolvedSparseChapterNumbers,
-        totalAttemptsUsed: attemptIndex,
-        remainingRenderBudget,
-      });
-      return finalizedAttempt;
-    }
-
-    logger.warn('Print QA sparse auto-fix stopped before resolving every sparse chapter', {
-      storyId: params.storyId,
-      remainingSparseChapters: unresolvedSparseChapterNumbers,
-      totalAttemptsUsed: attemptIndex,
-      remainingRenderBudget,
+      },
+      discard: async (attempt) => {
+        if (attempt.interiorPdfPath)
+          await rm(dirname(attempt.interiorPdfPath), { recursive: true, force: true });
+      },
     });
-
-    return null;
+    logger.info('Print QA sparse auto-fix completed', {
+      storyId: params.storyId,
+      totalAttemptsUsed: attempted.length,
+      fixedChapterNumbers: Object.keys(selected.layoutOverrides),
+      remainingSparseChapters: extractSparseChapterNumbers(selected.analysis.criticalErrors),
+    });
+    if (!selected.attemptIndex) return null;
+    return this.finalizeAcceptedAttempt({
+      storyId: params.storyId,
+      printPrefix: params.printPrefix,
+      storyData: params.storyData,
+      acceptedAttempt: selected,
+      generateCMYK,
+      coverCmykGenerated,
+    });
   }
 
   private async finalizeAcceptedAttempt(params: {

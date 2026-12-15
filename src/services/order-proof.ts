@@ -27,6 +27,17 @@ import {
 import { PrintQualityService } from './print-quality.js';
 import { CMYKConversionService } from './cmyk-conversion.js';
 import {
+  correctionAlgorithm,
+  inspectOrderPdf,
+  proofQuality,
+  searchOrderProofInterior,
+  verifyIllustrations,
+  verifyManuscript,
+  type Correction,
+  type ProofFinding,
+} from './order-proof-quality.js';
+import type { ChapterLayoutOverride } from '@/types/print-quality.js';
+import {
   finishLuluPdf,
   inspectLuluAssets,
   loadSrgbProfile,
@@ -40,6 +51,7 @@ export const OrderProofRequest = z
   .object({
     orderId: z.string().uuid(),
     runId: z.string().uuid(),
+    previousRunId: z.string().uuid().optional(),
     storyId: z.string().uuid(),
     provider: z.enum(['manual', 'lulu']),
     binding: z.enum(['paperback', 'hardcover']),
@@ -52,6 +64,12 @@ export const OrderProofRequest = z
     coverPageCount: z.number().int().min(24).max(800).optional(),
   })
   .strict()
+  .refine(
+    (value) => !value.previousRunId || (value.previousRunId !== value.runId && !value.premiumBook),
+    {
+      message: 'A spacing correction requires a previous standard proof run',
+    },
+  )
   .refine(
     (v) =>
       (!v.premiumBook && !v.podPackageId && !v.premiumPageCount) ||
@@ -93,6 +111,10 @@ type Artifact = {
   sha256: string;
 };
 type Interior = { interior: Artifact; pageCount: number; imageIssues: string[] };
+type CorrectedInterior = Interior & {
+  correction?: Correction;
+  layoutOverrides?: Record<number, ChapterLayoutOverride>;
+};
 type Result = {
   interior: Artifact;
   pageCount: number;
@@ -100,13 +122,16 @@ type Result = {
   qaPassed?: boolean;
   qaCriticalCount?: number;
   issues?: string[];
+  findings?: ProofFinding[];
+  correction?: Correction;
   coverPageCount?: number;
 };
 type Story = NonNullable<Awaited<ReturnType<StoryService['getStoryForPrint']>>>;
 type ArtworkReference = { artifact: Artifact; contentType: string };
-type Source = { story: Story; artwork: Record<string, ArtworkReference> };
+type Source = { story: Story; artwork: Record<string, ArtworkReference>; previousRunId?: string };
 type Dimensions = { width: number; height: number };
-type CompleteResult = Required<Omit<Result, 'coverPageCount'>>;
+type CompleteResult = Required<Omit<Result, 'coverPageCount' | 'findings' | 'correction'>> &
+  Pick<Result, 'findings' | 'correction'>;
 type Final = {
   result: CompleteResult & Pick<Result, 'coverPageCount'>;
   dimensions: Dimensions | null;
@@ -399,6 +424,7 @@ export async function renderOrderProof(
             qaPassed: issues.length === 0,
             qaCriticalCount: issues.length,
             issues,
+            findings: issues.map((code) => ({ code, severity: 'critical' })),
             ...(normalizedSquareCover ? { coverPageCount } : {}),
           };
         },
@@ -407,9 +433,28 @@ export async function renderOrderProof(
       await rm(dir, { recursive: true, force: true });
     }
   }
-  const { story, artwork } = await stage(bucket, prefix + '/source.json', () =>
-    freezeSource(bucket, prefix, request.storyId, loadArtwork),
-  );
+  const { previousRunId } = request;
+  const previousPrefix =
+    previousRunId &&
+    [
+      'print-orders',
+      request.orderId,
+      previousRunId,
+      request.provider,
+      request.binding,
+      request.storyId,
+    ].join('/');
+  const source = await stage(bucket, prefix + '/source.json', async () => {
+    if (!previousRunId || !previousPrefix)
+      return freezeSource(bucket, prefix, request.storyId, loadArtwork);
+    const previous = await readJson<Source>(bucket, previousPrefix + '/source.json');
+    if (!previous) throw new Error('The previous proof has no pinned standard source');
+    return { ...previous, previousRunId };
+  });
+  if (request.previousRunId && source.previousRunId !== request.previousRunId) {
+    throw new Error('Another source is already pinned to this proof version');
+  }
+  const { story, artwork } = source;
   const print = new PrintService(lulu ? request.binding : undefined, async (url) => {
     const reference = artwork[url];
     if (!reference) return undefined;
@@ -418,37 +463,100 @@ export async function renderOrderProof(
       contentType: reference.contentType,
     };
   });
+  const quality = new PrintQualityService();
+  const cmyk = new CMYKConversionService();
+  const textSafety = cmyk.findUnsafeTextPages.bind(cmyk);
+  const toPoints = (millimeters: number) => (millimeters * 72) / 25.4;
+  const safeInset = toPoints(5);
+  const interiorSize = print.calculateDimensions(24);
+  const interiorGeometry = {
+    width: toPoints(interiorSize.pageWidthMM),
+    height: toPoints(interiorSize.pageHeightMM),
+    inset: safeInset + (lulu ? 9 : 0),
+  };
   const dir = await mkdtemp(join(tmpdir(), 'mythoria-order-proof-'));
   try {
-    const interior = await stage<Interior>(bucket, prefix + '/interior.json', async () => {
-      const variant = await print.generateInteriorVariant(story, join(dir, 'interior.pdf'));
-      let bytes: Buffer;
-      let imageIssues: string[] = [];
-      if (lulu) {
-        const flat = join(dir, 'interior-flat.pdf');
-        await new CMYKConversionService().flattenForLulu(variant.interiorPdfPath, flat);
-        bytes = await finishLuluPdf(
-          await readFile(flat),
-          luluInterior,
-          true,
-          await loadSrgbProfile(),
-        );
-        const finalPath = join(dir, 'interior-final.pdf');
-        await writeFile(finalPath, bytes);
-        imageIssues = await inspectLuluAssets(finalPath);
-      } else {
-        const path = await print.convertInteriorToCMYK(
-          variant.interiorPdfPath,
-          story,
-          variant.imagePageNumbers,
-        );
-        bytes = await readFile(path);
-      }
-      const pageCount = (await PDFDocument.load(bytes)).getPageCount();
+    const interior = await stage<CorrectedInterior>(bucket, prefix + '/interior.json', async () => {
+      const sourceKey = createHash('sha256')
+        .update(
+          JSON.stringify([
+            story,
+            Object.entries(artwork)
+              .map(([url, ref]) => [url, ref.artifact.sha256, ref.contentType])
+              .sort(),
+          ]),
+        )
+        .digest('hex');
+      const cache = `print-orders/${request.orderId}/reflow/${request.provider}/${request.binding}/${request.storyId}/${correctionAlgorithm}/${sourceKey}`;
+      const selected = await stage<CorrectedInterior>(
+        bucket,
+        cache + '/interior.json',
+        async () => {
+          const { variant, correction, layoutOverrides } = await searchOrderProofInterior({
+            story,
+            print,
+            dir,
+            analyze: async (candidate) => {
+              const bytes = await readFile(candidate.interiorPdfPath);
+              const qa = await quality.runDeterministicChecks(story, {
+                interiorPdfBuffer: bytes,
+                interiorHtml: candidate.interiorHtml,
+              });
+              qa.criticalErrors.push(
+                ...verifyManuscript(story, qa),
+                ...verifyIllustrations(story, qa),
+                ...(await inspectOrderPdf(
+                  bytes,
+                  candidate.interiorPdfPath,
+                  interiorGeometry,
+                  'interior',
+                  textSafety,
+                )),
+              );
+              return qa;
+            },
+          });
+          let bytes: Buffer;
+          let imageIssues: string[] = [];
+          if (lulu) {
+            const flat = join(dir, 'interior-flat.pdf');
+            await cmyk.flattenForLulu(variant.interiorPdfPath, flat);
+            bytes = await finishLuluPdf(
+              await readFile(flat),
+              luluInterior,
+              true,
+              await loadSrgbProfile(),
+            );
+            const finalPath = join(dir, 'interior-final.pdf');
+            await writeFile(finalPath, bytes);
+            imageIssues = await inspectLuluAssets(finalPath);
+          } else {
+            const path = await print.convertInteriorToCMYK(
+              variant.interiorPdfPath,
+              story,
+              variant.imagePageNumbers,
+            );
+            bytes = await readFile(path);
+          }
+          const pageCount = (await PDFDocument.load(bytes)).getPageCount();
+          return {
+            interior: await saveArtifact(bucket, cache, 'interior.pdf', bytes, 'application/pdf'),
+            pageCount,
+            imageIssues,
+            correction,
+            layoutOverrides,
+          };
+        },
+      );
       return {
-        interior: await saveArtifact(bucket, prefix, 'interior.pdf', bytes, 'application/pdf'),
-        pageCount,
-        imageIssues,
+        ...selected,
+        interior: await saveArtifact(
+          bucket,
+          prefix,
+          'interior.pdf',
+          await readArtifact(bucket, selected.interior),
+          'application/pdf',
+        ),
       };
     });
     const { pageCount } = interior;
@@ -478,46 +586,66 @@ export async function renderOrderProof(
         outputPath: coverPath,
       });
       let bytes: Buffer;
+      let finalCoverPath: string;
       const issues = [...interior.imageIssues];
       if (lulu && requested) {
         const flat = join(dir, 'cover-flat.pdf');
-        await new CMYKConversionService().flattenForLulu(coverPath, flat);
+        await cmyk.flattenForLulu(coverPath, flat);
         bytes = await finishLuluPdf(
           await readFile(flat),
           requested,
           false,
           await loadSrgbProfile(),
         );
-        const finalPath = join(dir, 'cover-final.pdf');
-        await writeFile(finalPath, bytes);
-        issues.push(...(await inspectLuluAssets(finalPath)));
+        finalCoverPath = join(dir, 'cover-final.pdf');
+        await writeFile(finalCoverPath, bytes);
+        issues.push(...(await inspectLuluAssets(finalCoverPath)));
       } else {
-        const path = await new CMYKConversionService().convertToCMYK({
+        finalCoverPath = await cmyk.convertToCMYK({
           inputPath: coverPath,
           outputPath: join(dir, 'cover-cmyk.pdf'),
         });
-        bytes = await readFile(path);
-        if ((await PDFDocument.load(bytes)).getPageCount() !== 1)
-          throw new Error('Cover must contain one spread');
+        bytes = await readFile(finalCoverPath);
       }
       const frozen = interior.interior;
       const interiorPdfBuffer = await readArtifact(bucket, frozen);
-      const qa = await new PrintQualityService().runDeterministicChecks(story, {
+      const finalInteriorPath = join(dir, 'committed-interior.pdf');
+      await writeFile(finalInteriorPath, interiorPdfBuffer);
+      const qa = await quality.runDeterministicChecks(story, {
         interiorPdfBuffer,
-        interiorHtml: print.generateInteriorHTML(story, dimensions),
+        interiorHtml: print.generateInteriorHTML(story, dimensions, {
+          chapterLayoutOverrides: interior.layoutOverrides ?? {},
+        }),
         coverHtml,
       });
-      issues.push(...qa.criticalErrors.map((i) => i.code));
-      const critical = issues.filter((issue) => issue !== 'image_below_300_ppi');
+      const expectedCover = {
+        width: toPoints(dimensions.coverSpreadWMM),
+        height: toPoints(dimensions.coverSpreadHMM),
+        inset: safeInset + toPoints(lulu ? (request.binding === 'hardcover' ? 19.05 : 3.175) : 3),
+      };
+      const [interiorFindings, coverFindings] = await Promise.all([
+        inspectOrderPdf(
+          interiorPdfBuffer,
+          finalInteriorPath,
+          interiorGeometry,
+          'interior',
+          textSafety,
+        ),
+        inspectOrderPdf(bytes, finalCoverPath, expectedCover, 'cover', textSafety),
+      ]);
+      qa.criticalErrors.push(
+        ...verifyManuscript(story, qa),
+        ...verifyIllustrations(story, qa),
+        ...interiorFindings,
+        ...coverFindings,
+      );
       return {
         dimensions: requested,
         result: {
           pageCount,
           interior: frozen,
           cover: await saveArtifact(bucket, prefix, 'cover.pdf', bytes, 'application/pdf'),
-          qaPassed: critical.length === 0,
-          qaCriticalCount: critical.length,
-          issues: [...new Set(issues)],
+          ...proofQuality(qa, issues, interior.correction),
           ...(request.coverPageCount === undefined ? {} : { coverPageCount }),
         },
       };

@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import puppeteer, { type Page } from 'puppeteer';
+import { parse, NodeType } from 'node-html-parser';
 import { logger } from '@/config/logger.js';
 import { getTemplatesPath } from '@/shared/path-utils.js';
 import { getPrintTranslations, formatPublishDate } from '@/utils/print-translations.js';
@@ -188,10 +189,13 @@ export class PrintService {
     chapters.forEach((chapter: any, chapterIndex: number) => {
       const chapterNumber = chapterIndex + 1;
       const layoutOverride = chapterLayoutOverrides[chapterNumber];
-      const chapterPageClass = layoutOverride ? ` chapter-layout-${chapterNumber}` : '';
+      const chapterPageClass =
+        layoutOverride?.marginLeftMM !== undefined || layoutOverride?.marginRightMM !== undefined
+          ? ` chapter-layout-${chapterNumber}`
+          : '';
       const chapterStyleVariables = [
         layoutOverride?.lineHeightPt
-          ? `--chapter-line-height: ${layoutOverride.lineHeightPt}pt;`
+          ? `--chapter-line-height-reduction: ${(15 - layoutOverride.lineHeightPt).toFixed(2)}pt;`
           : '',
         layoutOverride?.paragraphSpacingPt
           ? `--chapter-paragraph-spacing: ${layoutOverride.paragraphSpacingPt}pt;`
@@ -604,7 +608,26 @@ export class PrintService {
     storyLanguage: string,
     targetAudience?: string,
   ): string {
-    return hyphenatePrintChapterHtml(content, storyLanguage, targetAudience);
+    if (!this.resolveArtwork)
+      return hyphenatePrintChapterHtml(content, storyLanguage, targetAudience);
+
+    const root = parse(content);
+    for (const paragraph of root.querySelectorAll('p')) {
+      if (paragraph.getAttribute('style')?.includes('white-space')) continue;
+      for (const node of paragraph.childNodes) {
+        if (node.nodeType === NodeType.TEXT_NODE)
+          node.rawText = node.rawText.replace(/[ \t]{2,}/g, ' ');
+      }
+    }
+    for (const styled of root.querySelectorAll('[style]')) {
+      const style = styled.getAttribute('style') ?? '';
+      const corrected = style.replace(
+        /(?:^|;)\s*font-size:\s*(?:inherit|100%|1em)\s*(?=;|$)/gi,
+        '',
+      );
+      if (corrected !== style) styled.setAttribute('style', corrected);
+    }
+    return hyphenatePrintChapterHtml(root.toString(), storyLanguage, targetAudience);
   }
 
   private generateChapterLayoutStyles(
@@ -618,7 +641,10 @@ export class PrintService {
 
     for (const [chapterNumberText, override] of Object.entries(chapterLayoutOverrides)) {
       const chapterNumber = parseInt(chapterNumberText, 10);
-      if (!Number.isFinite(chapterNumber) || !override) {
+      if (
+        !Number.isFinite(chapterNumber) ||
+        (override?.marginLeftMM === undefined && override?.marginRightMM === undefined)
+      ) {
         continue;
       }
 

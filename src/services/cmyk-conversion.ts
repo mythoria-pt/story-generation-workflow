@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { createInterface } from 'node:readline';
 import { readFileSync, existsSync, statSync, readdirSync, writeFileSync } from 'fs';
 import { join, dirname, basename, extname } from 'path';
 import { PDFDocument } from 'pdf-lib';
@@ -80,6 +81,64 @@ export class CMYKConversionService {
       ghostscriptBinary: this.ghostscriptBinary,
       iccProfilesPath: this.iccProfilesPath,
       defaultProfile: this.profileConfig.defaultProfile,
+    });
+  }
+
+  async findUnsafeTextPages(
+    pdfPath: string,
+    pageCount: number,
+    size: { width: number; height: number },
+    inset: number,
+  ): Promise<number[]> {
+    // Ghostscript reports span advance boxes in PDF points with the origin at top left.
+    // Read spans as a stream so large books do not retain each glyph's XML in memory.
+    const child = spawn(
+      this.ghostscriptBinary,
+      [
+        '-q',
+        '-dSAFER',
+        '-dBATCH',
+        '-dNOPAUSE',
+        '-dPDFSTOPONERROR',
+        '-sDEVICE=txtwrite',
+        '-dTextFormat=0',
+        '-sOutputFile=%stdout',
+        pdfPath,
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 45_000 },
+    );
+    const lines = createInterface({ input: child.stdout });
+    let page = 0;
+    const unsafe = new Set<number>();
+    const tolerance = 1;
+    return new Promise((resolve, reject) => {
+      lines.on('line', (line) => {
+        if (line === '<page>') page += 1;
+        const span = /^<span bbox="([^"]+)".* size="([\d.]+)">/.exec(line);
+        if (!span) return;
+        const [left = NaN, top = NaN, right = NaN, bottom = NaN] = (span[1] ?? '')
+          .split(' ')
+          .map(Number);
+        const fontSize = Number(span[2]);
+        const horizontal = Math.abs(right - left) >= Math.abs(bottom - top);
+        const paddingX = horizontal ? 0 : fontSize * 0.8;
+        const above = horizontal ? fontSize * 0.8 : 0;
+        const below = horizontal ? fontSize * 0.2 : 0;
+        if (
+          ![left, top, right, bottom, fontSize].every(Number.isFinite) ||
+          Math.min(left, right) - paddingX < inset - tolerance ||
+          Math.max(left, right) + paddingX > size.width - inset + tolerance ||
+          Math.min(top, bottom) - above < inset - tolerance ||
+          Math.max(top, bottom) + below > size.height - inset + tolerance
+        )
+          unsafe.add(page);
+      });
+      child.once('error', reject);
+      child.once('close', (code) => {
+        if (code !== 0 || page !== pageCount)
+          reject(new Error('Could not inspect text in the final proof PDF'));
+        else resolve([...unsafe]);
+      });
     });
   }
 

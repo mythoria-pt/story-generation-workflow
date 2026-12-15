@@ -310,7 +310,7 @@
 
       .chapter-content {
         font-size: 11pt;
-        line-height: var(--chapter-line-height, 15pt);
+        line-height: calc(var(--chapter-audience-line-height, 15pt) - var(--chapter-line-height-reduction, 0pt));
         orphans: 3;
         widows: 3;
         overflow-wrap: normal;
@@ -328,37 +328,37 @@
       /* Target audience specific font sizes */
       .chapter-content.target-children-0-2 {
         font-size: 20pt;
-        line-height: 26pt;
+        --chapter-audience-line-height: 26pt;
       }
 
       .chapter-content.target-children-3-6 {
         font-size: 18pt;
-        line-height: 24pt;
+        --chapter-audience-line-height: 24pt;
       }
 
       .chapter-content.target-children-7-10 {
         font-size: 15pt;
-        line-height: 19pt;
+        --chapter-audience-line-height: 19pt;
       }
 
       .chapter-content.target-children-11-14 {
         font-size: 13pt;
-        line-height: 17pt;
+        --chapter-audience-line-height: 17pt;
       }
 
       .chapter-content.target-young-adult-15-17 {
         font-size: 12pt;
-        line-height: 16pt;
+        --chapter-audience-line-height: 16pt;
       }
 
       .chapter-content.target-adult-18-plus {
         font-size: 11pt;
-        line-height: 15pt;
+        --chapter-audience-line-height: 15pt;
       }
 
       .chapter-content.target-all-ages {
         font-size: 12pt;
-        line-height: 16pt;
+        --chapter-audience-line-height: 16pt;
       }
 
       .chapter-content p {

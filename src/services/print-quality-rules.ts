@@ -246,6 +246,36 @@ export function detectUnexpectedBlankPages(
     .map((page) => page.num);
 }
 
+export function omitPageFolios(pages: PageTextEntry[]): PageTextEntry[] {
+  const sequences = new Map<string, number>();
+  const folios = (line: string | undefined, pageNumber: number, position: 'header' | 'footer') => {
+    const number = /^(?:[-–—]\s*)?(\d{1,4})(?:\s*[-–—])?$/.exec(line?.trim() ?? '')?.[1];
+    return number ? position + ':' + (Number(number) - pageNumber) : undefined;
+  };
+  const entries = pages.map((page) => {
+    const lines = page.text.trim().split(/\r?\n/);
+    // A folio-only page cannot establish a numbering pattern by itself.
+    const edges = {
+      header: folios(lines[0], page.num, 'header'),
+      footer: folios(lines.at(-1), page.num, 'footer'),
+    };
+    if (lines.length > 1) {
+      for (const edge of Object.values(edges)) {
+        if (edge) sequences.set(edge, (sequences.get(edge) ?? 0) + 1);
+      }
+    }
+    return { page, lines, edges };
+  });
+  const isSequence = (edge: string | undefined) => edge && (sequences.get(edge) ?? 0) >= 3;
+  return entries.map(({ page, lines, edges }) => {
+    const header = isSequence(edges.header);
+    const footer = isSequence(edges.footer);
+    return header || footer
+      ? { ...page, text: lines.slice(header ? 1 : 0, footer ? -1 : undefined).join('\n') }
+      : page;
+  });
+}
+
 export function detectSparseChapterEndings(
   pages: PageTextEntry[],
   chapterRanges: ChapterPageReference[],
@@ -284,8 +314,10 @@ export function detectSparseChapterEndings(
 }
 
 export function detectDoubleSpaceSnippets(html: string, maxMatches: number = 10): string[] {
-  const matches = html.match(/.{0,40}\S {2,}\S.{0,40}/g) ?? [];
-  return matches.slice(0, maxMatches).map((match) => match.trim());
+  return parse(html)
+    .querySelectorAll('.chapter-content p')
+    .flatMap((paragraph) => paragraph.text.match(/.{0,40}\S {2,}\S.{0,40}/g) ?? [])
+    .slice(0, maxMatches);
 }
 
 export function detectInlineFontSizeOverrides(
@@ -588,6 +620,67 @@ export function evaluateAutoFixCandidate(params: {
     remainingSparseIssueCount: params.candidate.sparseChapterNumbers.length,
     rejectionReasons,
   };
+}
+
+type ChapterLayoutAttempt = ReturnType<typeof buildChapterLayoutOverrideAttempts>[number];
+
+export async function searchChapterLayouts<T>(input: {
+  baseline: T;
+  limit: number;
+  minimumSafeMarginMM: number;
+  issues: (value: T) => PrintQaIssue[];
+  render: (attempt: ChapterLayoutAttempt, index: number) => Promise<T | null>;
+  canStart?: () => boolean;
+  preserve?: (value: T) => boolean;
+  discard?: (value: T) => Promise<void>;
+}) {
+  const attempted: string[] = [];
+  const seen = new Set<string>();
+  const canRender = () => attempted.length < input.limit && (input.canStart?.() ?? true);
+  let selected = input.baseline;
+  let profiles: Record<number, number> = {};
+  while (canRender()) {
+    const baselineIssues = input.issues(selected);
+    const unresolved = extractSparseChapterNumbers(baselineIssues);
+    const candidates = buildChapterLayoutOverrideAttempts({
+      currentProfileLevels: profiles,
+      unresolvedChapterNumbers: unresolved,
+    });
+    let improved = false;
+    for (const candidate of candidates) {
+      if (!canRender()) break;
+      const signature = JSON.stringify(candidate.profileLevels);
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      attempted.push(candidate.strategy);
+      const proposed = await input.render(candidate, attempted.length);
+      if (proposed === null) continue;
+      const proposedIssues = input.issues(proposed);
+      const assessment = evaluateAutoFixCandidate({
+        baselineCriticalIssueComparisonKeys: baselineIssues.map(buildIssueComparisonKey),
+        baselineSparseChapterNumbers: unresolved,
+        candidate: {
+          ...candidate,
+          attemptIndex: attempted.length,
+          criticalIssueComparisonKeys: proposedIssues.map(buildIssueComparisonKey),
+          sparseChapterNumbers: extractSparseChapterNumbers(proposedIssues),
+          minMarginMM: getMinimumMarginMM(candidate.layoutOverrides),
+        },
+        minimumSafeMarginMM: input.minimumSafeMarginMM,
+      });
+      if (!assessment.qualifies || (input.preserve && !input.preserve(proposed))) {
+        await input.discard?.(proposed);
+        continue;
+      }
+      await input.discard?.(selected);
+      selected = proposed;
+      profiles = candidate.profileLevels;
+      improved = true;
+      break;
+    }
+    if (!improved) break;
+  }
+  return { selected, attempted };
 }
 
 export function buildManualNextSteps(

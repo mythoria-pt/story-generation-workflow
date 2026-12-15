@@ -12,6 +12,7 @@ import {
   extractCoverSignals,
   extractMarginSnapshot,
   findChapterStartPages,
+  omitPageFolios,
 } from '@/services/print-quality-rules.js';
 
 describe('print-quality-rules', () => {
@@ -37,6 +38,24 @@ describe('print-quality-rules', () => {
         chapterNumber: 1,
         pageNumber: 9,
       }),
+    ]);
+  });
+
+  it('removes a coherent offset folio sequence and preserves numbers in the manuscript', () => {
+    expect(
+      omitPageFolios([
+        { num: 7, text: 'Quatro caixas, 11 chaves.\n– 1 –' },
+        { num: 8, text: 'A resposta que escreveu foi\n3\n– 2 –' },
+        { num: 9, text: 'O novo código surgiu.\n– 3 –' },
+        { num: 10, text: 'O número da porta era\n88' },
+        { num: 11, text: '– 5 –' },
+      ]),
+    ).toEqual([
+      { num: 7, text: 'Quatro caixas, 11 chaves.' },
+      { num: 8, text: 'A resposta que escreveu foi\n3' },
+      { num: 9, text: 'O novo código surgiu.' },
+      { num: 10, text: 'O número da porta era\n88' },
+      { num: 11, text: '' },
     ]);
   });
 

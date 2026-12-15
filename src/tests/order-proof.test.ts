@@ -264,7 +264,7 @@ describe('paid order PDF generations', () => {
     const { bucket } = storageFixture();
     const request = OrderProofRequest.parse({ ...ids(), provider: 'lulu', binding: 'hardcover' });
     const interior = await PDFDocument.create();
-    for (let page = 0; page < 799; page++) interior.addPage();
+    for (let page = 0; page < 799; page++) interior.addPage([437.528, 613.276]);
     const interiorBytes = await interior.save();
     jest.spyOn(StoryService.prototype, 'getStoryForPrint').mockResolvedValue({
       storyId: request.storyId,
@@ -287,7 +287,9 @@ describe('paid order PDF generations', () => {
     const renderCover = jest.spyOn(PrintService.prototype, 'generateCoverHTML').mockReturnValue('');
     jest.spyOn(PrintService.prototype, 'generateInteriorHTML').mockReturnValue('');
     jest.spyOn(PrintService.prototype, 'renderPDF').mockImplementation(async (_html, options) => {
-      await writeFile(options.outputPath, 'mock cover');
+      const cover = await PDFDocument.create();
+      cover.addPage([(options.width * 72) / 25.4, (options.height * 72) / 25.4]);
+      await writeFile(options.outputPath, await cover.save());
     });
     jest
       .spyOn(CMYKConversionService.prototype, 'flattenForLulu')
@@ -298,9 +300,17 @@ describe('paid order PDF generations', () => {
     jest.spyOn(luluPrintProfile, 'loadSrgbProfile').mockResolvedValue(Buffer.from('mock profile'));
     jest.spyOn(luluPrintProfile, 'finishLuluPdf').mockImplementation(async (bytes) => bytes);
     jest.spyOn(luluPrintProfile, 'inspectLuluAssets').mockResolvedValue([]);
-    jest
-      .spyOn(PrintQualityService.prototype, 'runDeterministicChecks')
-      .mockResolvedValue({ criticalErrors: [] } as never);
+    jest.spyOn(CMYKConversionService.prototype, 'findUnsafeTextPages').mockResolvedValue([]);
+    jest.spyOn(PrintQualityService.prototype, 'runDeterministicChecks').mockImplementation(
+      async () =>
+        ({
+          criticalErrors: [],
+          warnings: [],
+          pageTexts: [],
+          chapterRanges: [],
+          imagePages: new Set(),
+        }) as never,
+    );
 
     const preliminary = await renderOrderProof(bucket, request, loadArtwork);
     const coverDimensions = { width: 1300, height: 700 };
@@ -334,8 +344,8 @@ describe('paid order PDF generations', () => {
     const { objects, bucket } = storageFixture();
     const request = ids();
     const fixture = await PDFDocument.create();
-    fixture.addPage();
-    fixture.addPage();
+    fixture.addPage([(148 * 72) / 25.4, (210 * 72) / 25.4]);
+    fixture.addPage([(148 * 72) / 25.4, (210 * 72) / 25.4]);
     const source = {
       storyId: request.storyId,
       chapters: [{ title: 'Start' }],
@@ -345,7 +355,7 @@ describe('paid order PDF generations', () => {
     const getStory = jest
       .spyOn(StoryService.prototype, 'getStoryForPrint')
       .mockResolvedValue(source as never);
-    jest
+    const renderInterior = jest
       .spyOn(PrintService.prototype, 'generateInteriorVariant')
       .mockImplementation(async (_story, path) => {
         await writeFile(path, await fixture.save());
@@ -365,7 +375,7 @@ describe('paid order PDF generations', () => {
     jest.spyOn(PrintService.prototype, 'renderPDF').mockImplementation(async (_html, options) => {
       const cover = await PDFDocument.create();
       cover.setTitle(randomUUID());
-      cover.addPage();
+      cover.addPage([(options.width * 72) / 25.4, (options.height * 72) / 25.4]);
       await writeFile(options.outputPath, await cover.save());
     });
     jest
@@ -374,9 +384,19 @@ describe('paid order PDF generations', () => {
         await writeFile(options.outputPath, await readFile(options.inputPath));
         return options.outputPath;
       });
+    jest.spyOn(CMYKConversionService.prototype, 'findUnsafeTextPages').mockResolvedValue([]);
     const qa = jest
       .spyOn(PrintQualityService.prototype, 'runDeterministicChecks')
-      .mockResolvedValue({ criticalErrors: [] } as never);
+      .mockImplementation(
+        async () =>
+          ({
+            criticalErrors: [],
+            warnings: [],
+            pageTexts: [],
+            chapterRanges: [],
+            imagePages: new Set(),
+          }) as never,
+      );
     const [a, b] = await Promise.all([
       renderOrderProof(bucket, request, loadArtwork),
       renderOrderProof(bucket, request, loadArtwork),
@@ -395,15 +415,29 @@ describe('paid order PDF generations', () => {
     expect(getStory).not.toHaveBeenCalled();
     expect(qa).not.toHaveBeenCalled();
     expect(loadArtwork).not.toHaveBeenCalled();
-    qa.mockResolvedValue({ criticalErrors: [{ code: 'unexpected_blank_page' }] } as never);
+    expect(renderInterior).toHaveBeenCalled();
+    renderInterior.mockClear();
+    qa.mockImplementation(
+      async () =>
+        ({
+          criticalErrors: [{ code: 'unexpected_blank_page', severity: 'critical' }],
+          warnings: [],
+          pageTexts: [],
+          chapterRanges: [],
+          imagePages: new Set(),
+        }) as never,
+    );
     const revised = await renderOrderProof(
       bucket,
-      { ...request, runId: randomUUID() },
+      { ...request, runId: randomUUID(), previousRunId: request.runId },
       loadArtwork,
     );
     expect(revised.qaPassed).toBe(false);
     expect(revised.qaCriticalCount).toBe(1);
+    expect(revised.findings).toEqual([{ code: 'unexpected_blank_page', severity: 'critical' }]);
     expect(revised.cover?.object).not.toBe(cover.object);
+    expect(getStory).not.toHaveBeenCalled();
+    expect(renderInterior).not.toHaveBeenCalled();
     expect(await renderOrderProof(bucket, request, loadArtwork)).toEqual(a);
   });
 });
