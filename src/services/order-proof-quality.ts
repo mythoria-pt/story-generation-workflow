@@ -9,7 +9,7 @@ import type { DeterministicAnalysis } from './print-quality.js';
 import { omitPageFolios, searchChapterLayouts } from './print-quality-rules.js';
 import { PRINT_FRONT_MATTER_PAGE_COUNT } from './print-layout-constants.js';
 
-export const correctionAlgorithm = 'chapter-spacing-v1';
+export const correctionAlgorithm = 'chapter-spacing-v2';
 const renderBudget = 12;
 const searchableTimeMs = 120_000;
 const sparseChapterEnding = 'chapter_sparse_last_page';
@@ -46,6 +46,10 @@ export function proofQuality(
   for (const code of new Set(assetIssues)) {
     findings.push({ code, severity: code === 'image_below_300_ppi' ? 'warning' : 'critical' });
   }
+  return summarizeProofFindings(findings, correction);
+}
+
+export function summarizeProofFindings(findings: ProofFinding[], correction?: Correction) {
   const qaCriticalCount = findings.filter((issue) => issue.severity === 'critical').length;
   return {
     findings,
@@ -58,12 +62,32 @@ export function proofQuality(
 
 const comparableText = (text: string) => text.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
 
-function chapterText(analysis: DeterministicAnalysis, stripPageNumbers = false) {
+type ManuscriptPages = Pick<DeterministicAnalysis, 'chapterRanges' | 'pageTexts'>;
+
+// A converted PDF can expose a separate row of accented glyphs at the bottom of
+// the preceding page. Only consider that row redundant when the next line
+// contains the very same accents, in order. Never skip any manuscript letters.
+function withoutAccentEcho(text: string, next: string | undefined) {
+  const echo = /\n([\p{Lu} \t]{2,23})\s*$/u.exec(text);
+  if (!echo?.[1] || !next) return text;
+  const letters = echo[1].replace(/\s/g, '');
+  const accented = (c: string) => /\p{M}/u.test(c.normalize('NFD'));
+  if (letters.length < 2 || ![...letters].every(accented)) return text;
+  const line = (next.trimStart().split(/\r?\n/, 1)[0] ?? '').normalize('NFC');
+  return [...line].filter(accented).join('') === letters ? text.slice(0, echo.index) : text;
+}
+
+function chapterText(analysis: ManuscriptPages, stripPageNumbers = false, removeEcho = false) {
   const source = stripPageNumbers ? omitPageFolios(analysis.pageTexts) : analysis.pageTexts;
   const pages = new Map(source.map(({ num, text }) => [num, text]));
   return analysis.chapterRanges.map(({ startPage, endPage }) => {
     const text = [];
-    for (let page = startPage; page <= endPage; page += 1) text.push(pages.get(page));
+    for (let page = startPage; page <= endPage; page += 1) {
+      const current = pages.get(page) ?? '';
+      text.push(
+        removeEcho && page < endPage ? withoutAccentEcho(current, pages.get(page + 1)) : current,
+      );
+    }
     return comparableText(text.join(''));
   });
 }
@@ -85,15 +109,20 @@ export function verifyIllustrations(story: Story, analysis: DeterministicAnalysi
       ];
 }
 
-export function verifyManuscript(story: Story, analysis: DeterministicAnalysis): PrintQaIssue[] {
+export function verifyManuscript(
+  story: Pick<Story, 'chapters'>,
+  analysis: ManuscriptPages,
+): PrintQaIssue[] {
   const contents = chapterText(analysis);
   const contentsWithPageNumbersRemoved = chapterText(analysis, true);
+  const withoutEcho = chapterText(analysis, true, true);
   return analysis.chapterRanges.flatMap(({ chapterNumber, startPage, endPage }, index) => {
     const expected = comparableText(parse(story.chapters[chapterNumber - 1]?.content ?? '').text);
     if (
       expected &&
       (contents[index]?.includes(expected) ||
-        contentsWithPageNumbersRemoved[index]?.includes(expected))
+        contentsWithPageNumbersRemoved[index]?.includes(expected) ||
+        withoutEcho[index]?.includes(expected))
     )
       return [];
     return [

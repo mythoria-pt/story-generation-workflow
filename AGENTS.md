@@ -124,6 +124,8 @@ See [Story Whisperer voice and structure contracts](docs/biographer.md) for auth
 
 Paid physical-order proof generation uses the API-key-protected `POST /internal/print/order-proof` contract and private `PRINT_PROOF_BUCKET` described in [print.md](docs/print.md#paid-physical-order-proofs). Keep A5 and Square Lulu interiors pinned to their actual source page counts. Render the cover using the accepted `coverPageCount` and the matching Lulu dimensions.
 
+For `recheckOnly: true`, compare the frozen manuscript against the pinned standard proof without rendering, changing stored artifacts or clearing unrelated QA findings.
+
 Run the bounded chapter spacing search before pinning a standard paid interior. For automatic corrections, use `previousRunId` to retain the selected manuscript and artwork. Preserve the layout warning and print defect findings for WebApp, and keep the standard proof's final PDFs private and immutable.
 
 The A5 Lulu paperback front illustration extends through the bleed. Review embedded lettering against the trim and safe-area guides when validating the final cover.

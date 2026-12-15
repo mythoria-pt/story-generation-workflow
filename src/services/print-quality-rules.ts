@@ -1,4 +1,4 @@
-import { parse } from 'node-html-parser';
+import { HTMLElement, parse } from 'node-html-parser';
 import type { ChapterLayoutOverride, PrintQaIssue, PrintQaReport } from '@/types/print-quality.js';
 import { PRINT_FRONT_MATTER_PAGE_COUNT } from '@/services/print-layout-constants.js';
 
@@ -320,19 +320,61 @@ export function detectDoubleSpaceSnippets(html: string, maxMatches: number = 10)
     .slice(0, maxMatches);
 }
 
+function relativeFontScale(value: string): number | undefined {
+  const match = /^(\+?(?:\d+(?:\.\d+)?|\.\d+))(em|%)$/i.exec(value);
+  if (!match) return undefined;
+  return Number(match[1]) / (match[2] === '%' ? 100 : 1);
+}
+
+function inlineFontSizeChanges(style: string): string[] {
+  const declarations = style.replace(/\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, ' ');
+  return [...declarations.matchAll(/(?:^|;)\s*font-size\s*:\s*([^;]*)/gi)]
+    .map((match) => match[1]?.replace(/\s*!\s*important\s*$/i, '').trim() ?? '')
+    .filter(
+      (value) => value && !/^(?:inherit|unset)$/i.test(value) && relativeFontScale(value) !== 1,
+    );
+}
+
+function isShortEmphasis(node: HTMLElement, text: string): boolean {
+  if (text.length > 40 || text.split(' ').length > 6 || node.querySelector('br')) return false;
+  if (node.matches('em, strong')) return true;
+  if (node.tagName !== 'SPAN') return false;
+  if (node.closest('em, strong')) return true;
+  return node.childNodes
+    .filter((child) => child.text.trim())
+    .every((child) => child instanceof HTMLElement && child.matches('em, strong'));
+}
+
 export function detectInlineFontSizeOverrides(
   html: string,
   maxMatches: number = 10,
 ): Array<{ tagName: string; style: string; textPreview: string }> {
-  const root = parse(html);
-  return root
-    .querySelectorAll('.chapter-content [style*="font-size"]')
-    .slice(0, maxMatches)
-    .map((node) => ({
-      tagName: node.tagName.toLowerCase(),
-      style: node.getAttribute('style') ?? '',
-      textPreview: node.text.replace(/\s+/g, ' ').trim().slice(0, 120),
-    }));
+  const overrides = new Map(
+    parse(html)
+      .querySelectorAll('.chapter-content [style]')
+      .map((node) => {
+        const style = node.getAttribute('style') ?? '';
+        return [node, { style, sizes: inlineFontSizeChanges(style) }] as const;
+      })
+      .filter(([, { sizes }]) => sizes.length > 0),
+  );
+  const findings = [];
+  for (const [node, { style, sizes }] of overrides) {
+    if (findings.length >= maxMatches) break;
+    const text = node.text.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    let parent = node.parentNode;
+    while (parent && !overrides.has(parent)) parent = parent.parentNode;
+    const modest = sizes.every((size) => {
+      const scale = relativeFontScale(size);
+      return scale !== undefined && scale > 1 && scale <= 1.2;
+    });
+    if (!parent && modest && isShortEmphasis(node, text)) continue;
+
+    findings.push({ tagName: node.tagName.toLowerCase(), style, textPreview: text.slice(0, 120) });
+  }
+  return findings;
 }
 
 export function extractCoverSignals(html: string): {

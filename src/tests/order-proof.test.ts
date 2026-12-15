@@ -1,4 +1,5 @@
 import type { Bucket } from '@google-cloud/storage';
+import { PDFParse } from 'pdf-parse';
 import { PDFDocument } from 'pdf-lib';
 import { writeFile, readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
@@ -48,6 +49,75 @@ const loadArtwork = jest.fn(async (url: string) => ({
 }));
 afterEach(() => jest.restoreAllMocks());
 describe('paid order PDF generations', () => {
+  it('rechecks the pinned PDFs without rendering, waiving other findings or changing the manifest', async () => {
+    const { bucket, objects } = storageFixture();
+    const request = { ...ids(), recheckOnly: true as const };
+    const prefix = [
+      'print-orders',
+      request.orderId,
+      request.runId,
+      request.provider,
+      request.binding,
+      request.storyId,
+    ].join('/');
+    jest.spyOn(PDFParse.prototype, 'getText').mockResolvedValue({
+      total: 8,
+      pages: [
+        { num: 7, text: 'The crossing\nFirst words.\nÁ Á Á' },
+        { num: 8, text: 'CLÁ-CLÁ-CLÁ!\nLast words.' },
+      ],
+    } as never);
+    const artifact = (key: string, bytes: Buffer) => {
+      const object = prefix + '/' + key;
+      objects.set(object, bytes);
+      return {
+        object,
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        generation: '123',
+        bucket: bucket.name,
+      };
+    };
+    const findings = [
+      { code: 'chapter_content_missing', severity: 'critical', chapterNumber: 1 },
+      { code: 'inline_font_size_override', severity: 'warning' },
+    ];
+    const result = {
+      pageCount: 8,
+      interior: artifact('interior.pdf', Buffer.from('interior')),
+      cover: artifact('cover.pdf', Buffer.from('cover')),
+      qaPassed: false,
+      qaCriticalCount: 1,
+      issues: findings.map((f) => f.code),
+      findings,
+    };
+    objects.set(prefix + '/final.json', Buffer.from(JSON.stringify({ result, dimensions: null })));
+    const source = (content: string) =>
+      objects.set(
+        prefix + '/source.json',
+        Buffer.from(JSON.stringify({ story: { chapters: [{ title: 'The crossing', content }] } })),
+      );
+    source('First words. CLÁ-CLÁ-CLÁ! Last words.');
+    const original = new Map(objects);
+    const recheck = () => renderOrderProof(bucket, request, loadArtwork);
+    await expect(recheck()).resolves.toEqual({
+      ...result,
+      findings: findings.slice(1),
+      qaCriticalCount: 0,
+      issues: ['inline_font_size_override'],
+    });
+    expect(objects).toEqual(original);
+    expect(loadArtwork).not.toHaveBeenCalled();
+    for (const extra of ['a lost paragraph', 'CLÁ', 'ÁÁÁÁ']) {
+      source('First words. ' + extra + ' CLÁ-CLÁ-CLÁ! Last words.');
+      await expect(recheck()).resolves.toEqual(result);
+    }
+    objects.set(result.cover.object, Buffer.from('other'));
+    await expect(recheck()).rejects.toThrow('integrity');
+    objects.delete(prefix + '/source.json');
+    await expect(recheck()).rejects.toThrow('pinned proof');
+  });
+
   it('returns the whole square manual proof in one call and reuses it on retry', async () => {
     const manifest = premiumInvitationManifestFixture();
     const premium = storageFixture();

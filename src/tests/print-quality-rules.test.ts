@@ -359,6 +359,47 @@ describe('print-quality-rules', () => {
     expect(overrides[0]?.textPreview).toBe('Tom & Jerry said "hi" \'there\' <3');
   });
 
+  it('allows short modest emphasis and true inherited sizes inside chapter content', () => {
+    const html = `<div class="chapter-content"><p>
+      <span style="font-size: 1.2em;"><em>CLÁ-CLÁ-CLÁ!</em></span>
+      <strong style="FONT-SIZE /* imported */ : 120% !important">Listen!</strong>
+      <em><span style="font-size: 1.1em">Turn around.</span></em>
+      <span style="font-size: 1.00em; color: red">One</span>
+      <span style="font-size: 100.0%">Two</span>
+      <span style="font-size: inherit !important">Three</span>
+      <span style="font-size: unset">Four</span>
+      <span style="--font-size: 90px; content: '; font-size: 9px'">Five</span>
+      <span style="font-size: 90px">&nbsp;</span>
+    </p></div>`;
+
+    expect(detectInlineFontSizeOverrides(html)).toEqual([]);
+  });
+
+  it('retains the editorial warning for substantial or unmarked chapter font-size changes', () => {
+    const html = `<div class="chapter-content">
+      <p style="font-size: 1.2em"><em>A block size.</em></p>
+      <p><em style="font-size: 1.25em">Large emphasis.</em>
+        <em style="font-size: 0.6em">Tiny emphasis.</em>
+        <span style="FONT-SIZE: 1.2em">No emphasis.</span>
+        <span style="font-size: 1.1em">Mixed <strong>emphasis.</strong></span>
+        <strong style="font-size: 1.2em">A whole long passage with enlarged type is still flagged.</strong>
+        <em style="font-size: 1.2em">Outer <strong style="font-size: 1.2em">Inner</strong></em>
+        <strong style="font-size: 12pt; font-size: inherit">Ambiguous cascade.</strong>
+      </p>
+    </div>`;
+
+    expect(detectInlineFontSizeOverrides(html).map(({ textPreview }) => textPreview)).toEqual([
+      'A block size.',
+      'Large emphasis.',
+      'Tiny emphasis.',
+      'No emphasis.',
+      'Mixed emphasis.',
+      'A whole long passage with enlarged type is still flagged.',
+      'Inner',
+      'Ambiguous cascade.',
+    ]);
+  });
+
   it('extracts cover signals with decoded spine text', () => {
     const html =
       '<div class="cover"><img class="logo-img" src="a.png"><div class="spine">  Cats &amp;\n  Dogs  </div></div>';

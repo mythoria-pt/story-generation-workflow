@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PDFParse } from 'pdf-parse';
+import { buildChapterRanges, findChapterStartPages } from './print-quality-rules.js';
+import { PRINT_FRONT_MATTER_PAGE_COUNT } from './print-layout-constants.js';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { z } from 'zod';
@@ -31,6 +34,7 @@ import {
   correctionAlgorithm,
   inspectOrderPdf,
   proofQuality,
+  summarizeProofFindings,
   searchOrderProofInterior,
   verifyIllustrations,
   verifyManuscript,
@@ -61,6 +65,7 @@ export const OrderProofRequest = z
     orderId: z.string().uuid(),
     runId: z.string().uuid(),
     previousRunId: z.string().uuid().optional(),
+    recheckOnly: z.literal(true).optional(),
     storyId: z.string().uuid(),
     provider: z.enum(['manual', 'lulu']),
     binding: z.enum(['paperback', 'hardcover']),
@@ -73,6 +78,10 @@ export const OrderProofRequest = z
     coverPageCount: z.number().int().min(24).max(800).optional(),
   })
   .strict()
+  .refine(
+    (v) => !v.recheckOnly || (!v.premiumBook && (v.provider === 'manual' || !!v.coverDimensions)),
+    { message: 'Recheck requires a completed standard proof' },
+  )
   .refine(
     (value) => !value.previousRunId || (value.previousRunId !== value.runId && !value.premiumBook),
     {
@@ -309,6 +318,64 @@ export async function prepareOrderProof(request: Request): Promise<Result> {
   );
 }
 
+// Read-only: never call stage(), render a replacement or consult the live story.
+// Only the manuscript comparison is superseded. All other QA evidence survives.
+async function recheckManuscript(
+  bucket: Bucket,
+  prefix: string,
+  request: Request,
+): Promise<Result> {
+  const manifest = request.coverPageCount === undefined ? '/final.json' : '/lulu-final.json';
+  const [source, final] = await Promise.all([
+    readJson<Source>(bucket, prefix + '/source.json'),
+    readJson<Final>(bucket, prefix + manifest),
+  ]);
+  if (
+    !source ||
+    !final ||
+    final.dimensions?.width !== request.coverDimensions?.width ||
+    final.dimensions?.height !== request.coverDimensions?.height ||
+    final.result.coverPageCount !== request.coverPageCount
+  )
+    throw new Error('Missing or mismatched pinned proof');
+  const { result } = final;
+  const { findings } = result;
+  if (
+    !findings?.some((f) => f.code === 'chapter_content_missing' && f.severity === 'critical') ||
+    findings.filter((f) => f.severity === 'critical').length !== result.qaCriticalCount ||
+    result.issues.some((code) => !findings.some((f) => f.code === code))
+  )
+    throw new Error('Incomplete or ineligible manuscript review evidence');
+  await readArtifact(bucket, result.cover);
+  const parser = new PDFParse({ data: await readArtifact(bucket, result.interior) });
+  try {
+    const { pages, total } = await parser.getText();
+    const starts = findChapterStartPages(
+      pages,
+      source.story.chapters.map((c) => c.title || ''),
+      { minimumPageNumber: PRINT_FRONT_MATTER_PAGE_COUNT + 1 },
+    );
+    const chapterRanges = buildChapterRanges(starts, total);
+    if (
+      !chapterRanges.length ||
+      chapterRanges.length !== source.story.chapters.length ||
+      total !== result.pageCount
+    )
+      throw new Error('Could not verify all chapters of the pinned proof');
+    const missing = verifyManuscript(source.story, { chapterRanges, pageTexts: pages });
+    if (missing.length) return result;
+    return {
+      ...result,
+      ...summarizeProofFindings(
+        findings.filter((f) => f.code !== 'chapter_content_missing'),
+        result.correction,
+      ),
+    };
+  } finally {
+    await parser.destroy();
+  }
+}
+
 export async function renderOrderProof(
   bucket: Bucket,
   request: Request,
@@ -317,6 +384,7 @@ export async function renderOrderProof(
 ): Promise<Result> {
   const orderRun = ['print-orders', request.orderId, request.runId].join('/');
   const prefix = [orderRun, request.provider, request.binding, request.storyId].join('/');
+  if (request.recheckOnly) return recheckManuscript(bucket, prefix, request);
   const lulu = request.provider === 'lulu';
   if (request.premiumBook) {
     const pin = request.premiumBook;

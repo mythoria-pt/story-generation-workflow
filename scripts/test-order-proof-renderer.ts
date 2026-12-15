@@ -30,6 +30,7 @@ async function checkPagination() {
   });
   const { PrintService } = await import('../src/services/print.js');
   const { PrintQualityService } = await import('../src/services/print-quality.js');
+  const { detectInlineFontSizeOverrides } = await import('../src/services/print-quality-rules.js');
   const { inspectOrderPdf, proofQuality, verifyManuscript } =
     await import('../src/services/order-proof-quality.js');
   const { CMYKConversionService } = await import('../src/services/cmyk-conversion.js');
@@ -133,7 +134,7 @@ async function checkPagination() {
         {
           ...story.chapters[0],
           content:
-            '<p>Uma  luz <span style="font-size: 1em">dourada</span><em style="font-size: 16pt"> brilhou.</em></p>',
+            '<p>Uma  luz <span style="font-size: 1em">dourada</span><em style="font-size: 16pt"> brilhou.</em> <span style="font-size: 1.2em;"><em>CLÁ-CLÁ-CLÁ!</em></span></p>',
         },
       ],
     };
@@ -141,6 +142,11 @@ async function checkPagination() {
     assert.ok(cleanupHtml.includes('Uma luz'));
     assert.ok(!cleanupHtml.includes('font-size: 1em'));
     assert.ok(cleanupHtml.includes('font-size: 16pt'));
+    assert.ok(cleanupHtml.includes('font-size: 1.2em'));
+    assert.deepEqual(
+      detectInlineFontSizeOverrides(cleanupHtml).map(({ textPreview }) => textPreview),
+      ['brilhou.'],
+    );
 
     const objects = new Map<string, Buffer>();
     const missing = () => Object.assign(new Error('Fixture object not found'), { code: 404 });
