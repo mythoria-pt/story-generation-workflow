@@ -28,10 +28,14 @@ RUN npm prune --omit=dev --ignore-scripts
 # Production stage with Debian-based image for Ghostscript support
 FROM node:${NODE_VERSION}-bookworm-slim
 
-# Keep the xdg-utils man page required by its open alternative on Debian slim.
+# Slim strips man pages but keeps the pager registration pointing at more.1.gz.
+# Rebuild that registration with the real util-linux page and keep xdg-open's page too.
 # Configure Chrome with Google's published primary key scoped to its HTTPS repository.
-RUN printf '%s\n' 'path-include /usr/share/man/man1/xdg-open.1.gz' > /etc/dpkg/dpkg.cfg.d/zz-xdg-open \
-    && apt-get update && apt-get install -y \
+RUN printf '%s\n' 'path-include /usr/share/man/man1/xdg-open.1.gz' \
+        'path-include /usr/share/man/man1/more.1.gz' > /etc/dpkg/dpkg.cfg.d/zz-alternatives \
+    && update-alternatives --remove pager /bin/more \
+    && apt-get update && apt-get install -y --reinstall \
+    util-linux \
     ffmpeg \
     poppler-utils \
     icc-profiles-free \
@@ -53,6 +57,7 @@ RUN printf '%s\n' 'path-include /usr/share/man/man1/xdg-open.1.gz' > /etc/dpkg/d
     && apt-get update \
     && apt-get install -y google-chrome-stable fonts-liberation2 fonts-dejavu-core fonts-ipafont-gothic fonts-wqy-zenhei fonts-thai-tlwg fonts-kacst fonts-freefont-ttf libxss1 \
     --no-install-recommends \
+    && test -r /usr/share/man/man1/pager.1.gz \
     && test -r /usr/share/man/man1/xdg-open.1.gz \
     && rm -rf /var/lib/apt/lists/*
 
