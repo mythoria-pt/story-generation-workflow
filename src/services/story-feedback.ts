@@ -31,20 +31,29 @@ export async function submitStoryFeedback(input: {
 
   const language = normalizeLocale(story.authorPreferredLocale || story.storyLanguage);
   const baseUrl = getEnvironment().APP_BASE_URL.replace(/\/$/, '');
-  const authorName = story.author || 'Mythoria Author';
+  const authorName = story.author?.trim() || undefined;
+  const senderName = sender.name?.trim() || undefined;
   const sent = await sendStoryFeedbackEmail({
     storyId: input.storyId,
     authorId: story.authorId,
-    recipients: [{ email: story.authorEmail, name: authorName, language }],
+    recipients: [
+      { email: story.authorEmail, ...(authorName ? { name: authorName } : {}), language },
+    ],
     cc:
       sender.email.toLowerCase() === story.authorEmail.toLowerCase()
         ? []
-        : [{ email: sender.email, name: sender.name, language: normalizeLocale(sender.locale) }],
+        : [
+            {
+              email: sender.email,
+              ...(senderName ? { name: senderName } : {}),
+              language: normalizeLocale(sender.locale),
+            },
+          ],
     variables: {
       authorName,
       storyTitle: story.title,
       storyUrl: `${baseUrl}/${language}/stories/read/${story.storyId}`,
-      senderName: sender.name,
+      senderName,
       senderEmail: sender.email,
       subject: input.subject,
       message: input.message,
