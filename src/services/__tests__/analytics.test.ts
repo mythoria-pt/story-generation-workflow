@@ -70,7 +70,11 @@ describe('AnalyticsReconciliationService', () => {
         returning: jest.fn().mockImplementation(async () => insertedOutboxRows),
       })),
     }));
-    updateSet = jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) }));
+    updateSet = jest.fn(() => ({
+      where: jest.fn(() => ({
+        returning: jest.fn().mockResolvedValue([{ runId: 'run-1' }]),
+      })),
+    }));
     const tx = {
       insert: jest.fn(() => ({ values: insertValues })),
       update: jest.fn(() => ({ set: updateSet })),
@@ -331,6 +335,16 @@ describe('AnalyticsReconciliationService', () => {
     );
   });
 
+  it('does not enqueue analytics when the requested transition loses to an earlier terminal update', async () => {
+    productRequestRows = [{ ...trackedRequest, actionType: 'self_print' }];
+    updateSet.mockReturnValueOnce({ where: () => ({ returning: async () => [] }) });
+
+    await expect(
+      new AnalyticsReconciliationService().recordTerminalProductRun(terminalRun),
+    ).resolves.toBe('ignored');
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
   it('repairs a missing requested event when the workflow claims the durable product request', async () => {
     recordRequestRows = [];
     productRequestRows = [
@@ -385,7 +399,12 @@ describe('AnalyticsReconciliationService', () => {
     ).resolves.toBe('not_eligible');
     expect(insertValues).not.toHaveBeenCalled();
     expect(updateSet).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'completed', terminalAt: expect.any(Date) }),
+      expect.objectContaining({
+        status: 'completed',
+        terminalAt: expect.objectContaining({
+          queryChunks: expect.arrayContaining(['2026-07-17T00:01:30.000Z']),
+        }),
+      }),
     );
   });
 

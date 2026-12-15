@@ -155,6 +155,50 @@ describe('RunsService', () => {
     expect(setMock).toHaveBeenCalledWith(expect.objectContaining({ endedAt }));
   });
 
+  it('keeps a completed run when an older progress or failure callback arrives', async () => {
+    const finished = {
+      runId: 'r1',
+      storyId: 's1',
+      status: 'completed',
+      endedAt: '2026-10-30T12:00:00.000Z',
+    };
+    jest.spyOn(service, 'getRun').mockResolvedValue(finished as any);
+
+    await expect(service.updateRun('r1', { status: 'running' })).resolves.toBe(finished);
+    await expect(service.updateRun('r1', { status: 'failed' })).resolves.toBe(finished);
+    expect(mockDb.update).not.toHaveBeenCalled();
+  });
+
+  it('writes audiobook output under the run lock and ignores subsequent callbacks', async () => {
+    const running = { runId: 'r1', storyId: 's1', status: 'running' };
+    const completed = { ...running, status: 'completed', endedAt: '2026-10-30T12:00:00.000Z' };
+    const lock = jest.fn().mockImplementationOnce(async () => [running]);
+    lock.mockImplementation(async () => [completed]);
+    const persistStory = jest.fn(async () => {});
+    const write = jest.fn(() => {
+      expect(persistStory).toHaveBeenCalledTimes(1);
+      return { set: () => ({ where: () => ({ returning: async () => [completed] }) }) };
+    });
+    mockDb.transaction = async (callback: (tx: object) => Promise<unknown>) =>
+      callback({
+        select: () => ({ from: () => ({ where: () => ({ for: lock }) }) }),
+        update: write,
+      });
+
+    await expect(
+      service.updateAudiobookRun('r1', 's1', { status: 'completed' }, persistStory),
+    ).resolves.toEqual(completed);
+    await expect(
+      service.updateAudiobookRun('r1', 's1', { status: 'failed' }, persistStory),
+    ).resolves.toEqual(completed);
+    await expect(
+      service.updateAudiobookRun('r1', 'different', { status: 'running' }, persistStory),
+    ).resolves.toBeNull();
+    expect(lock).toHaveBeenCalledWith('update');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(persistStory).toHaveBeenCalledTimes(1);
+  });
+
   it('persists a deterministic failure classification for terminal failures', async () => {
     jest.spyOn(service, 'getRun').mockResolvedValue({
       runId: 'r1',

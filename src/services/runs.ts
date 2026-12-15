@@ -3,7 +3,7 @@
  * Handles database operations for story generation runs and steps
  */
 
-import { eq, and, sql, gte, lte, gt, or, asc, isNull, lt } from 'drizzle-orm';
+import { eq, and, sql, gte, lte, gt, or, asc, isNull, lt, inArray } from 'drizzle-orm';
 import { isStoryCreatedEligible } from './story-created-eligibility.js';
 import { getWorkflowsDatabase } from '@/db/workflows-db.js';
 import { storyGenerationRuns, storyGenerationSteps } from '@/db/workflows-db.js';
@@ -21,6 +21,8 @@ export interface RunUpdate {
   gcpWorkflowExecution?: string | undefined;
   expectedWorkflowExecution?: string | undefined;
 }
+
+const terminalStatuses = ['completed', 'failed', 'cancelled', 'blocked'];
 
 export class RunExecutionConflictError extends Error {
   constructor() {
@@ -301,93 +303,29 @@ export class RunsService {
       if (!existingRun) {
         throw new Error(`Run not found: ${runId}`);
       }
+      if (
+        updates.expectedWorkflowExecution &&
+        existingRun.gcpWorkflowExecution !== updates.expectedWorkflowExecution
+      )
+        throw new RunExecutionConflictError();
+      if (
+        updates.status &&
+        existingRun.status !== updates.status &&
+        terminalStatuses.includes(existingRun.status)
+      )
+        return existingRun;
 
-      const updateData: Partial<typeof storyGenerationRuns.$inferInsert> = {
-        updatedAt: new Date().toISOString(),
-      };
+      const updatedRun = await this.writeRun(this.db, existingRun, updates);
+      if (updatedRun) return updatedRun;
 
-      if (updates.status) {
-        updateData.status = updates.status;
-
-        if (updates.status === 'running' && !existingRun.startedAt) {
-          updateData.startedAt = updates.startedAt || new Date().toISOString();
-        }
-
-        if (['completed', 'failed', 'cancelled', 'blocked'].includes(updates.status)) {
-          updateData.endedAt =
-            updates.status === 'completed' &&
-            existingRun.status === 'completed' &&
-            existingRun.endedAt
-              ? existingRun.endedAt
-              : updates.endedAt || new Date().toISOString();
-        }
-
-        if (updates.status === 'failed') {
-          updateData.failureStage =
-            updates.failureStage ||
-            existingRun.failureStage ||
-            normalizeFailureStage(updates.currentStep || existingRun.currentStep);
-          updateData.failureCode =
-            updates.failureCode ||
-            existingRun.failureCode ||
-            normalizeFailureCode(updates.errorMessage || existingRun.errorMessage);
-        }
-      }
-
-      if (updates.startedAt && !existingRun.startedAt) {
-        updateData.startedAt = updates.startedAt;
-      }
-
-      if (updates.gcpWorkflowExecution) {
-        updateData.gcpWorkflowExecution = updates.gcpWorkflowExecution;
-      }
-
-      if (updates.currentStep) {
-        updateData.currentStep = updates.currentStep;
-      }
-
-      if (updates.failureStage) {
-        updateData.failureStage = updates.failureStage;
-      }
-
-      if (updates.failureCode) {
-        updateData.failureCode = updates.failureCode;
-      }
-
-      if (updates.errorMessage) {
-        updateData.errorMessage = updates.errorMessage;
-      }
-
-      if (updates.metadata) {
-        const currentMetadata =
-          existingRun.metadata && typeof existingRun.metadata === 'object'
-            ? (existingRun.metadata as Record<string, unknown>)
-            : {};
-        updateData.metadata = {
-          ...currentMetadata,
-          ...updates.metadata,
-        };
-      }
-
-      const [updatedRun] = await this.db
-        .update(storyGenerationRuns)
-        .set(updateData)
-        .where(
-          and(
-            eq(storyGenerationRuns.runId, runId),
-            updates.expectedWorkflowExecution
-              ? eq(storyGenerationRuns.gcpWorkflowExecution, updates.expectedWorkflowExecution)
-              : undefined,
-          ),
-        )
-        .returning();
-
-      if (!updatedRun) {
-        if (updates.expectedWorkflowExecution) throw new RunExecutionConflictError();
-        throw new Error(`Run not found: ${runId}`);
-      }
-
-      return updatedRun;
+      const current = await this.getRun(runId);
+      if (
+        updates.expectedWorkflowExecution &&
+        current?.gcpWorkflowExecution !== updates.expectedWorkflowExecution
+      )
+        throw new RunExecutionConflictError();
+      if (current && terminalStatuses.includes(current.status)) return current;
+      throw new Error(`Run not found: ${runId}`);
     } catch (error) {
       logger.error('Failed to update run', {
         error: error instanceof Error ? error.message : String(error),
@@ -396,6 +334,121 @@ export class RunsService {
       });
       throw error;
     }
+  }
+
+  async updateAudiobookRun(
+    runId: string,
+    storyId: string,
+    updates: RunUpdate,
+    persistStory: () => Promise<unknown>,
+  ) {
+    return this.db.transaction(async (tx) => {
+      const [run] = await tx
+        .select()
+        .from(storyGenerationRuns)
+        .where(eq(storyGenerationRuns.runId, runId))
+        .for('update');
+      if (!run || run.storyId !== storyId) return null;
+      if (terminalStatuses.includes(run.status)) return run;
+
+      // Serialize callbacks around the core story write. A completed run always has its output.
+      await persistStory();
+      return this.writeRun(tx, run, updates);
+    });
+  }
+
+  private async writeRun(
+    db: Pick<ReturnType<typeof getWorkflowsDatabase>, 'update'>,
+    existingRun: typeof storyGenerationRuns.$inferSelect,
+    updates: RunUpdate,
+  ) {
+    const updateData: Omit<Partial<typeof storyGenerationRuns.$inferInsert>, 'endedAt'> & {
+      endedAt?: string | ReturnType<typeof sql>;
+    } = {
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (updates.status) {
+      updateData.status = updates.status;
+
+      if (updates.status === 'running' && !existingRun.startedAt) {
+        updateData.startedAt = updates.startedAt || new Date().toISOString();
+      }
+
+      if (terminalStatuses.includes(updates.status)) {
+        updateData.endedAt =
+          existingRun.status === updates.status && existingRun.endedAt
+            ? existingRun.endedAt
+            : sql`coalesce(${storyGenerationRuns.endedAt}, ${updates.endedAt || new Date().toISOString()}::timestamptz)`;
+      }
+
+      if (updates.status === 'failed') {
+        updateData.failureStage =
+          updates.failureStage ||
+          existingRun.failureStage ||
+          normalizeFailureStage(updates.currentStep || existingRun.currentStep);
+        updateData.failureCode =
+          updates.failureCode ||
+          existingRun.failureCode ||
+          normalizeFailureCode(updates.errorMessage || existingRun.errorMessage);
+      }
+    }
+
+    if (updates.startedAt && !existingRun.startedAt) {
+      updateData.startedAt = updates.startedAt;
+    }
+
+    if (updates.gcpWorkflowExecution) {
+      updateData.gcpWorkflowExecution = updates.gcpWorkflowExecution;
+    }
+
+    if (updates.currentStep) {
+      updateData.currentStep = updates.currentStep;
+    }
+
+    if (updates.failureStage) {
+      updateData.failureStage = updates.failureStage;
+    }
+
+    if (updates.failureCode) {
+      updateData.failureCode = updates.failureCode;
+    }
+
+    if (updates.errorMessage) {
+      updateData.errorMessage = updates.errorMessage;
+    }
+
+    if (updates.metadata) {
+      const currentMetadata =
+        existingRun.metadata && typeof existingRun.metadata === 'object'
+          ? (existingRun.metadata as Record<string, unknown>)
+          : {};
+      updateData.metadata = {
+        ...currentMetadata,
+        ...updates.metadata,
+      };
+    }
+
+    const [updatedRun] = await db
+      .update(storyGenerationRuns)
+      .set(updateData)
+      .where(
+        and(
+          eq(storyGenerationRuns.runId, existingRun.runId),
+          updates.status
+            ? or(
+                inArray(storyGenerationRuns.status, ['queued', 'running']),
+                eq(storyGenerationRuns.status, updates.status),
+              )
+            : undefined,
+          updates.expectedWorkflowExecution
+            ? eq(storyGenerationRuns.gcpWorkflowExecution, updates.expectedWorkflowExecution)
+            : undefined,
+        ),
+      )
+      .returning();
+
+    return updatedRun;
   }
 
   /**

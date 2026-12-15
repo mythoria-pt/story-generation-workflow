@@ -1445,36 +1445,47 @@ router.patch(
         }
       }
 
-      // Update the story in the database
-      await storyService.updateAudiobookStatus(storyId, updateData);
-
       if (status && runId) {
+        const runStatus = status === 'generating' ? 'running' : status;
         const terminalTimestamp = status === 'completed' ? completedAt : failedAt;
-        const updatedRun = await runsService.updateRun(runId, {
-          status: status === 'generating' ? 'running' : status,
-          currentStep:
-            status === 'generating'
-              ? 'audiobook_generation'
-              : status === 'completed'
-                ? 'audiobook_completed'
-                : failureStage || 'audiobook_generation',
-          ...(status === 'generating' && req.body.startedAt
-            ? { startedAt: String(req.body.startedAt) }
-            : {}),
-          ...(terminalTimestamp ? { endedAt: String(terminalTimestamp) } : {}),
-          ...(status === 'failed'
-            ? {
-                failureStage: String(failureStage || 'audiobook_generation'),
-                errorMessage: String(workflowError || 'Audiobook generation failed'),
-              }
-            : {}),
-          metadata: {
-            actionType: 'audiobook_generation',
-            ...(typeof expectedChapters === 'number' ? { expectedChapters } : {}),
-            ...(typeof generatedChapters === 'number' ? { generatedChapters } : {}),
-            ...(typeof totalDuration === 'number' ? { totalDuration } : {}),
+        const updatedRun = await runsService.updateAudiobookRun(
+          runId,
+          storyId,
+          {
+            status: runStatus,
+            currentStep:
+              status === 'generating'
+                ? 'audiobook_generation'
+                : status === 'completed'
+                  ? 'audiobook_completed'
+                  : failureStage || 'audiobook_generation',
+            ...(status === 'generating' && req.body.startedAt
+              ? { startedAt: String(req.body.startedAt) }
+              : {}),
+            ...(terminalTimestamp ? { endedAt: String(terminalTimestamp) } : {}),
+            ...(status === 'failed'
+              ? {
+                  failureStage: String(failureStage || 'audiobook_generation'),
+                  errorMessage: String(workflowError || 'Audiobook generation failed'),
+                }
+              : {}),
+            metadata: {
+              actionType: 'audiobook_generation',
+              ...(typeof expectedChapters === 'number' ? { expectedChapters } : {}),
+              ...(typeof generatedChapters === 'number' ? { generatedChapters } : {}),
+              ...(typeof totalDuration === 'number' ? { totalDuration } : {}),
+            },
           },
-        });
+          () => storyService.updateAudiobookStatus(storyId, updateData),
+        );
+        if (!updatedRun) {
+          res.status(409).json({ success: false, error: 'Audiobook run does not match the story' });
+          return;
+        }
+        if (updatedRun.status !== runStatus) {
+          res.json({ success: true });
+          return;
+        }
         if (updatedRun.status === 'completed' || updatedRun.status === 'failed') {
           try {
             await analyticsReconciliationService.recordTerminalRun(updatedRun);
@@ -1486,6 +1497,8 @@ router.patch(
             });
           }
         }
+      } else {
+        await storyService.updateAudiobookStatus(storyId, updateData);
       }
 
       logger.info('Internal API: Audiobook status updated successfully', {

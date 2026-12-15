@@ -83,7 +83,7 @@ export class AnalyticsReconciliationService {
     const runRef = analyticsReference(runId);
 
     await this.sharedDb.transaction(async (tx) => {
-      const running = tx
+      const [active] = await tx
         .update(productGenerationRequests)
         .set({
           status: 'running',
@@ -92,20 +92,14 @@ export class AnalyticsReconciliationService {
           updatedAt: new Date(),
         })
         .where(
-          selfPrintExecutionId
-            ? and(
-                eq(productGenerationRequests.runId, runId),
-                isNull(productGenerationRequests.compensatedAt),
-                inArray(productGenerationRequests.status, ['pending', 'queued', 'running']),
-              )
-            : eq(productGenerationRequests.runId, runId),
-        );
-      if (selfPrintExecutionId) {
-        const [active] = await running.returning({ runId: productGenerationRequests.runId });
-        if (!active) return;
-      } else {
-        await running;
-      }
+          and(
+            eq(productGenerationRequests.runId, runId),
+            isNull(productGenerationRequests.compensatedAt),
+            inArray(productGenerationRequests.status, ['pending', 'queued', 'running']),
+          ),
+        )
+        .returning({ runId: productGenerationRequests.runId });
+      if (!active) return;
 
       if (request.consent?.analyticsStorage === 'granted') {
         await tx
@@ -315,6 +309,32 @@ export class AnalyticsReconciliationService {
 
     let outcome: TerminalAnalyticsOutcome = 'not_eligible';
     await this.sharedDb.transaction(async (tx) => {
+      const [accepted] = await tx
+        .update(productGenerationRequests)
+        .set({
+          status: terminalStatus,
+          terminalAt: sql`coalesce(${productGenerationRequests.terminalAt}, ${endedAt.toISOString()}::timestamptz)`,
+          failureStage: run.status === 'failed' ? failureStage : null,
+          failureCode: run.status === 'failed' ? failureCode : null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(productGenerationRequests.runId, run.runId),
+            isNull(productGenerationRequests.compensatedAt),
+            inArray(productGenerationRequests.status, [
+              'pending',
+              'queued',
+              'running',
+              terminalStatus,
+            ]),
+          ),
+        )
+        .returning({ runId: productGenerationRequests.runId });
+      if (!accepted) {
+        outcome = 'ignored';
+        return;
+      }
       if (request.consent?.analyticsStorage === 'granted') {
         const [inserted] = await tx
           .insert(analyticsOutbox)
@@ -350,17 +370,6 @@ export class AnalyticsReconciliationService {
           .returning({ outboxId: analyticsOutbox.outboxId });
         outcome = inserted ? (request.clientId ? 'recorded' : 'deferred_context') : 'duplicate';
       }
-
-      await tx
-        .update(productGenerationRequests)
-        .set({
-          status: terminalStatus,
-          terminalAt: endedAt,
-          failureStage: run.status === 'failed' ? failureStage : null,
-          failureCode: run.status === 'failed' ? failureCode : null,
-          updatedAt: new Date(),
-        })
-        .where(eq(productGenerationRequests.runId, run.runId));
     });
 
     logger.info('Terminal product analytics reconciliation outcome', {
