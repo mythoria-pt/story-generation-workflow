@@ -5,10 +5,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Bucket } from '@google-cloud/storage';
 import { PDFDocument } from 'pdf-lib';
+import { PDFParse } from 'pdf-parse';
 import sharp from 'sharp';
 
 const paragraph =
   '<p>A Leonor entrou na floresta devagar. Entre os ramos, uma luz dourada iluminava a terra. Ao longe, ouviu os passos de uma raposa e chamou o seu amigo.</p>';
+
+async function renderPage(pdf: Buffer, pageNumber: number) {
+  const parser = new PDFParse({ data: new Uint8Array(pdf) });
+  try {
+    const result = await parser.getScreenshot({ partial: [pageNumber], imageDataUrl: false });
+    const page = result.pages[0];
+    assert.ok(page?.data.length);
+    return Buffer.from(page.data);
+  } finally {
+    await parser.destroy();
+  }
+}
 
 async function checkPagination() {
   Object.assign(process.env, {
@@ -76,6 +89,28 @@ async function checkPagination() {
     assert.equal(baseline.totalInteriorPages, 34);
     assert.equal(baseline.chapterRanges[1]?.startPage, 11);
     assert.deepEqual(verifyManuscript(story as never, baseline), []);
+    // Compare the actual printed lines, not just the presence of a stylesheet rule.
+    const firstPage = baseline.chapterRanges[0]!.startPage;
+    const pasted = await print.generateInteriorVariant(
+      {
+        ...story,
+        chapters: story.chapters.map((chapter, index) =>
+          index === 0
+            ? {
+                ...chapter,
+                content: chapter.content.replaceAll(
+                  '<p>',
+                  '<p style="text-align: start !important;">',
+                ),
+              }
+            : chapter,
+        ),
+      },
+      join(directory, 'pasted.pdf'),
+    );
+    const expected = await renderPage(rawInterior, firstPage);
+    const actual = await renderPage(await readFile(pasted.interiorPdfPath), firstPage);
+    assert.ok(actual.equals(expected), 'Pasted alignment changed the printed chapter');
     assert.deepEqual(
       verifyManuscript(story as never, {
         ...baseline,

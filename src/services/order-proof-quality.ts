@@ -9,7 +9,7 @@ import type { DeterministicAnalysis } from './print-quality.js';
 import { omitPageFolios, searchChapterLayouts } from './print-quality-rules.js';
 import { PRINT_FRONT_MATTER_PAGE_COUNT } from './print-layout-constants.js';
 
-export const correctionAlgorithm = 'chapter-spacing-v2';
+export const correctionAlgorithm = 'chapter-spacing-v3';
 const renderBudget = 12;
 const searchableTimeMs = 120_000;
 const sparseChapterEnding = 'chapter_sparse_last_page';

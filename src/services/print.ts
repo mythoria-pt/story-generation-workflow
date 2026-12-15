@@ -608,17 +608,38 @@ export class PrintService {
     storyLanguage: string,
     targetAudience?: string,
   ): string {
-    if (!this.resolveArtwork)
-      return hyphenatePrintChapterHtml(content, storyLanguage, targetAudience);
-
-    const root = parse(content);
+    const root = parse(content, { comment: true });
+    let removedAlignment = false;
     for (const paragraph of root.querySelectorAll('p')) {
+      if (paragraph.hasAttribute('align')) {
+        paragraph.removeAttribute('align');
+        removedAlignment = true;
+      }
+
+      const style = paragraph.getAttribute('style');
+      const correctedStyle = style?.replace(/(?:^|;)\s*text-align(?:-last)?\s*:[^;]*(?=;|$)/gi, '');
+      if (correctedStyle !== undefined && correctedStyle !== style) {
+        const remainingStyle = correctedStyle.replace(/^[;\s]+/, '');
+        if (remainingStyle)
+          paragraph.setAttribute('style', remainingStyle.replaceAll('&', '&amp;'));
+        else paragraph.removeAttribute('style');
+        removedAlignment = true;
+      }
+
+      if (!this.resolveArtwork) continue;
       if (paragraph.getAttribute('style')?.includes('white-space')) continue;
       for (const node of paragraph.childNodes) {
         if (node.nodeType === NodeType.TEXT_NODE)
           node.rawText = node.rawText.replace(/[ \t]{2,}/g, ' ');
       }
     }
+    if (!this.resolveArtwork)
+      return hyphenatePrintChapterHtml(
+        removedAlignment ? root.toString() : content,
+        storyLanguage,
+        targetAudience,
+      );
+
     for (const styled of root.querySelectorAll('[style]')) {
       const style = styled.getAttribute('style') ?? '';
       const corrected = style.replace(
