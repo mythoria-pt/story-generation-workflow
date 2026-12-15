@@ -7,6 +7,7 @@ import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { getEnvironment } from '@/config/environment.js';
+import { logger } from '@/config/logger.js';
 import { convertToAbsoluteImagePath } from '@/utils/imageUtils.js';
 import { StoryService } from './story.js';
 import {
@@ -46,6 +47,14 @@ import {
 } from './lulu-print-profile.js';
 
 import { getPremiumBucket, readPremiumObject } from './premium-book-storage.js';
+
+async function removeProofFiles(directory: string): Promise<void> {
+  try {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    logger.warn('Failed to remove temporary order proof files', { directory, error });
+  }
+}
 
 export const OrderProofRequest = z
   .object({
@@ -430,7 +439,7 @@ export async function renderOrderProof(
         },
       );
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await removeProofFiles(dir);
     }
   }
   const { previousRunId } = request;
@@ -623,7 +632,8 @@ export async function renderOrderProof(
         height: toPoints(dimensions.coverSpreadHMM),
         inset: safeInset + toPoints(lulu ? (request.binding === 'hardcover' ? 19.05 : 3.175) : 3),
       };
-      const [interiorFindings, coverFindings] = await Promise.all([
+      // Both Ghostscript processes must finish before the temporary files can be removed.
+      const [interiorCheck, coverCheck] = await Promise.allSettled([
         inspectOrderPdf(
           interiorPdfBuffer,
           finalInteriorPath,
@@ -633,11 +643,13 @@ export async function renderOrderProof(
         ),
         inspectOrderPdf(bytes, finalCoverPath, expectedCover, 'cover', textSafety),
       ]);
+      if (interiorCheck.status === 'rejected') throw interiorCheck.reason;
+      if (coverCheck.status === 'rejected') throw coverCheck.reason;
       qa.criticalErrors.push(
         ...verifyManuscript(story, qa),
         ...verifyIllustrations(story, qa),
-        ...interiorFindings,
-        ...coverFindings,
+        ...interiorCheck.value,
+        ...coverCheck.value,
       );
       return {
         dimensions: requested,
@@ -658,6 +670,6 @@ export async function renderOrderProof(
       throw new Error('Existing proof uses different dimensions');
     return final.result;
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeProofFiles(dir);
   }
 }
