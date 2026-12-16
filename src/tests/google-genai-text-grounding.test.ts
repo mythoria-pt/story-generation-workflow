@@ -132,6 +132,25 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
     );
   });
 
+  it('keeps the fixed token-limit reason available to private image analysis', async () => {
+    mockModelsGenerateContent.mockResolvedValueOnce({
+      candidates: [
+        { finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'private output' }] } },
+      ],
+      usageMetadata: { thoughtsTokenCount: 4096 },
+    });
+    const service = new GoogleGenAITextService({ apiKey: 'test-key' });
+    const usageObserver = jest.fn();
+    await expect(
+      service.complete('private prompt', { privateContent: true, usageObserver }),
+    ).rejects.toMatchObject({
+      message: 'Private text generation failed',
+      code: 'INCOMPLETE_OUTPUT',
+      finishReason: 'MAX_TOKENS',
+    });
+    expect(usageObserver).toHaveBeenCalledWith(expect.objectContaining({ thinkingTokens: 4096 }));
+  });
+
   it.each([
     ['shot-plan-spread-1', [], 45_000],
     ['spread-1', [Buffer.from('image')], 75_000],

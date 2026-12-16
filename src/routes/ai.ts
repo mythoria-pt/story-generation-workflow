@@ -942,6 +942,7 @@ function mediaRequestId(value: string | undefined) {
 }
 
 router.post('/media/analyze-image', async (req, res) => {
+  const started = performance.now();
   const requestId = mediaRequestId(req.get('x-request-id'));
   const assetId = mediaRequestId(req.get('x-media-id'));
   res.set('x-request-id', requestId);
@@ -957,6 +958,7 @@ router.post('/media/analyze-image', async (req, res) => {
       ...(authorId ? { authorId } : {}),
       requestId,
       assetId,
+      privateContent: true,
     });
 
     res.json({ success: true, objectPath, metadata });
@@ -976,7 +978,13 @@ router.post('/media/analyze-image', async (req, res) => {
             ? 422
             : 500;
     const recovery = code === 'content_rejected' || code === 'invalid_cache' ? 'replace' : 'retry';
-    logger.error('Failed to analyze input image', { requestId, assetId, code });
+    logger.error('Failed to analyze input image', {
+      requestId,
+      assetId,
+      code,
+      status,
+      elapsedMs: Math.round(performance.now() - started),
+    });
     res.status(status).json({ success: false, error: 'Failed to analyze image', code, recovery });
   }
 });
@@ -2083,7 +2091,11 @@ router.post('/image', async (req, res) => {
     const reviewSlot = imageType ?? (chapterNumber ? 'chapter' : undefined);
     if (reviewSlot === 'chapter' || reviewSlot === 'back_cover') {
       try {
-        wordlessSha256 = await inspectWordlessArt(imageBuffer, imageContext, reviewSlot);
+        wordlessSha256 = await inspectWordlessArt(
+          imageBuffer,
+          { ...imageContext, imageRequestId },
+          reviewSlot,
+        );
       } catch (error) {
         if (!(error instanceof IllustrationReviewError)) throw error;
         if (imageType === 'chapter')

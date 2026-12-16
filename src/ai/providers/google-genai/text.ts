@@ -254,6 +254,7 @@ export class GoogleGenAITextService implements ITextGenerationService {
         throw Object.assign(new Error('Private text generation failed'), {
           code: failure.code,
           status: failure.status,
+          ...(failure.finishReason === 'MAX_TOKENS' && { finishReason: 'MAX_TOKENS' }),
         });
       throw error;
     }

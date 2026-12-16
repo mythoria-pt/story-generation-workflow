@@ -326,6 +326,8 @@ export async function directNarration(
   input: NarrationDirectionInput,
   deps: NarrationDirectionDeps = {},
 ): Promise<NarrationDirectionResult> {
+  const started = performance.now();
+  const deadlineMs = deps.timeoutMs ?? NARRATION_DIRECTION_TIMEOUT_MS;
   const logContext = {
     storyId: input.storyId,
     chapterNumber: input.chapterNumber,
@@ -339,6 +341,8 @@ export async function directNarration(
     logger.warn('Narration direction fell back to the base style', {
       ...logContext,
       reason,
+      elapsedMs: Math.round(performance.now() - started),
+      deadlineMs,
       ...extra,
     });
     return { source: 'fallback', reason };
@@ -391,19 +395,16 @@ export async function directNarration(
     });
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        controller.abort();
         reject(new NarrationDirectionTimeoutError('Narration direction timed out'));
-      }, deps.timeoutMs ?? NARRATION_DIRECTION_TIMEOUT_MS);
+        controller.abort();
+      }, deadlineMs);
     });
     raw = await Promise.race([work, deadline]);
   } catch (error) {
     if (error instanceof NarrationDirectionTimeoutError) {
       return fallback('timeout', { model });
     }
-    return fallback('llm_error', {
-      model,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    return fallback('llm_error', { model });
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -423,6 +424,7 @@ export async function directNarration(
   logger.info('Narration direction applied', {
     ...logContext,
     model,
+    elapsedMs: Math.round(performance.now() - started),
     segmentCount: validation.segments.length,
     insertedTags: validation.insertedTags,
     discardedTags: validation.discardedTags,

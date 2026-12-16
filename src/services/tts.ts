@@ -607,6 +607,18 @@ export class TTSService {
         await this.chaptersService.updateChapterAudio(storyId, chapterNumber, audioUrl);
       }
 
+      if (directionEnabled) {
+        const totalChunks = directionStats.directedChunks + directionStats.fallbackChunks;
+        logger.info('Narration direction summary', {
+          storyId,
+          chapterNumber,
+          totalChunks,
+          directedChunks: directionStats.directedChunks,
+          fallbackChunks: directionStats.fallbackChunks,
+          fallbackReasons: directionStats.fallbackReasons,
+        });
+      }
+
       const result: TTSChapterResult = {
         chapterNumber,
         audioUrl,

@@ -438,6 +438,14 @@ describe('directNarration', () => {
 
       expect(result).toEqual({ source: 'fallback', reason: 'timeout' });
       expect(seenSignal?.aborted).toBe(true);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Narration direction fell back to the base style',
+        expect.objectContaining({
+          reason: 'timeout',
+          deadlineMs: 5,
+          elapsedMs: expect.any(Number),
+        }),
+      );
     });
 
     it('skips the LLM for text with no words', async () => {

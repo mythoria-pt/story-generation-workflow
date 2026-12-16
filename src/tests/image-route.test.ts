@@ -160,6 +160,48 @@ describe('/ai/image request diagnostics', () => {
       expect(mockReview).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('retries a timed-out illustration review on the same image before uploading', async () => {
+    const image = Buffer.from('illustration');
+    mockGenerate.mockResolvedValue(image);
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const requestStarted = new Promise<void>((resolve) => {
+        mockReview.mockImplementationOnce(() => {
+          resolve();
+          return new Promise(() => undefined);
+        });
+      });
+      const response = request(app)
+        .post('/ai/image')
+        .send(body)
+        .then((result) => result);
+      await Promise.race([requestStarted, response]);
+      await jest.advanceTimersByTimeAsync(30000);
+      expect((await response).status).toBe(200);
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+      expect(mockReview).toHaveBeenCalledTimes(2);
+      expect(mockReview.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(mockReview.mock.calls[1][1].mediaParts[0].data).toBe(image);
+      expect(mockUploadFile).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'Illustration review attempt failed',
+        expect.objectContaining({ attempt: 1, reason: 'timeout', retry: true }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not upload an illustration when both review attempts fail', async () => {
+    mockGenerate.mockResolvedValue(Buffer.from('illustration'));
+    mockReview.mockRejectedValue({ status: 503 });
+    const response = await request(app).post('/ai/image').send(body);
+    expect(response.status).toBe(503);
+    expect(response.body.code).toBe('ILLUSTRATION_REVIEW_UNAVAILABLE');
+    expect(mockReview).toHaveBeenCalledTimes(2);
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
   it.each(['valid', 'stale', 'unverified', 'failed', 'retry'])(
     'uses only matching current-run artwork on chapter 2 (%s)',
     async (mode) => {

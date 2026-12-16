@@ -70,6 +70,53 @@ it.each(['{', '{}'])('rejects invalid model output %s without persisting', async
   });
   expect(upload).not.toHaveBeenCalled();
 });
+const tokenLimit = { code: 'INCOMPLETE_OUTPUT', finishReason: 'MAX_TOKENS' };
+
+it('retries truncated image analysis with a larger budget and persists the complete result', async () => {
+  complete.mockRejectedValueOnce(tokenLimit);
+  await expect(
+    recoverableImageAnalysis('author/inputs/crowded.jpg', 'en-US', { privateContent: true }),
+  ).resolves.toEqual(metadata);
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(complete.mock.calls.map(([, options]) => options.maxTokens)).toEqual([4096, 8192]);
+  expect(complete.mock.calls[1][1]).toMatchObject({
+    signal: complete.mock.calls[0][1].signal,
+    privateContent: true,
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+it('does not persist partial output when the expanded budget is exhausted', async () => {
+  complete.mockRejectedValue(tokenLimit);
+  await expect(
+    recoverableImageAnalysis('author/inputs/truncated.jpg', 'en-US'),
+  ).rejects.toMatchObject({
+    code: 'invalid_response',
+  });
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it('skips the larger request when the first token failure takes most of the deadline', async () => {
+  jest.useFakeTimers();
+  try {
+    complete.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          setTimeout(() => reject(tokenLimit), 36000);
+        }),
+    );
+    const work = recoverableImageAnalysis('author/inputs/late-limit.jpg', 'en-US');
+    const rejection = expect(work).rejects.toMatchObject({ code: 'invalid_response' });
+    await jest.advanceTimersByTimeAsync(36000);
+    await rejection;
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it.each([
   [429, 'provider_busy'],
   [503, 'provider_busy'],
@@ -107,6 +154,7 @@ it('times out without saving a late provider response', async () => {
     const rejection = expect(work).rejects.toMatchObject({ code: 'timeout' });
     await jest.advanceTimersByTimeAsync(50000);
     await rejection;
+    expect(complete.mock.calls[0][1].signal.aborted).toBe(true);
     finish(JSON.stringify(metadata));
     await Promise.resolve();
     expect(upload).not.toHaveBeenCalled();

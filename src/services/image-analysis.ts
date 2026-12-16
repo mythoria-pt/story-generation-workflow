@@ -11,6 +11,7 @@
 
 import { getStorageService } from '@/services/storage-singleton.js';
 import { getAIGatewayWithTokenTracking } from '@/ai/gateway-with-tracking.js';
+import type { TextGenerationUsage } from '@/ai/interfaces.js';
 import { PromptService } from '@/services/prompt.js';
 import { SchemaService } from '@/services/schema.js';
 import { getLanguageName, parseAIResponse } from '@/shared/utils.js';
@@ -63,12 +64,15 @@ function providerError(error: unknown): ImageAnalysisError {
   const value = error as { status?: number; code?: number | string; message?: string } | null;
   if (value?.status === 429 || value?.status === 503 || value?.code === 429 || value?.code === 503)
     return new ImageAnalysisError('provider_busy');
-  if (/safety|blocked|content.?filter/i.test(value?.message ?? ''))
+  if (value?.status === 422 || /safety|blocked|content.?filter/i.test(value?.message ?? ''))
     return new ImageAnalysisError('content_rejected');
   return new ImageAnalysisError('analysis_failed');
 }
 
 const ANALYSIS_TIMEOUT_MS = 50000; // 50s, matching the character-photo analysis budget
+const ANALYSIS_TOKEN_BUDGET = 4096;
+const EXPANDED_ANALYSIS_TOKEN_BUDGET = 8192;
+const MIN_ANALYSIS_RETRY_TIME_MS = 15000;
 
 export interface DetectedCharacter {
   label: string;
@@ -168,28 +172,71 @@ export async function analyzeInputImage(
   });
 
   const modelStarted = performance.now();
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ImageAnalysisError('timeout')), ANALYSIS_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      reject(new ImageAnalysisError('timeout'));
+      controller.abort();
+    }, ANALYSIS_TIMEOUT_MS);
   });
 
-  const analysisPromise = service.complete(userPrompt, {
-    mediaParts: [{ mimeType, data: buffer }],
-    jsonSchema: schema,
-    maxTokens: 4096,
-    // Object localisation / bounding boxes are a reasoning task: 'low' thinking
-    // yields sloppy, overlapping boxes. 'high' markedly tightens them.
-    thinkingLevel: 'high',
-    mediaResolution: 'high', // OCR + bounding boxes benefit from full resolution
-    systemInstruction,
-    ...(opts?.privateContent ? { privateContent: true } : {}),
-  });
-
-  const raw = await Promise.race([analysisPromise, timeoutPromise])
-    .catch((error: unknown) => {
-      throw providerError(error);
-    })
-    .finally(() => clearTimeout(timer));
+  const infer = async (maxTokens: number, attempt: number): Promise<string> => {
+    const attemptStarted = performance.now();
+    let lastSegmentUsage: TextGenerationUsage | undefined;
+    const logFields = () => ({
+      requestId: opts?.requestId,
+      assetId: opts?.assetId,
+      provider,
+      attempt,
+      maxTokens,
+      deadlineMs: ANALYSIS_TIMEOUT_MS,
+      elapsedMs: Math.round(performance.now() - attemptStarted),
+      lastSegmentUsage,
+    });
+    try {
+      const raw = await Promise.race([
+        service.complete(userPrompt, {
+          mediaParts: [{ mimeType, data: buffer }],
+          jsonSchema: schema,
+          maxTokens,
+          // High thinking keeps the character bounding boxes tight.
+          thinkingLevel: 'high',
+          mediaResolution: 'high',
+          systemInstruction,
+          signal: controller.signal,
+          ...(opts?.privateContent && { privateContent: true }),
+          usageObserver: (usage) => {
+            lastSegmentUsage = usage;
+          },
+        }),
+        timeoutPromise,
+      ]);
+      if (attempt > 1) logger.info('Image analysis inference recovered', logFields());
+      return raw;
+    } catch (error) {
+      const failure = error as { code?: string; finishReason?: string } | null;
+      if (failure?.code === 'INCOMPLETE_OUTPUT' && failure.finishReason === 'MAX_TOKENS') {
+        const remainingMs = Math.max(
+          0,
+          Math.floor(ANALYSIS_TIMEOUT_MS - (performance.now() - modelStarted)),
+        );
+        const retry = attempt === 1 && remainingMs >= MIN_ANALYSIS_RETRY_TIME_MS;
+        logger.warn('Image analysis hit its output token limit', {
+          ...logFields(),
+          finishReason: 'MAX_TOKENS',
+          remainingMs,
+          retry,
+        });
+        if (retry) return infer(EXPANDED_ANALYSIS_TOKEN_BUDGET, 2);
+        throw new ImageAnalysisError('invalid_response');
+      }
+      const classified = providerError(error);
+      logger.warn('Image analysis inference failed', { ...logFields(), code: classified.code });
+      throw classified;
+    }
+  };
+  const raw = await infer(ANALYSIS_TOKEN_BUDGET, 1).finally(() => clearTimeout(timer));
   const modelFinished = performance.now();
   let parsed: unknown;
   try {
