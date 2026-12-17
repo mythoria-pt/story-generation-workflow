@@ -243,6 +243,18 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
     });
   });
 
+  it('skips the session lookup for a self-contained outline', async () => {
+    const service = new GoogleGenAITextService({ apiKey: 'test-key' });
+    await service.complete('Outline', {
+      contextId: 'story:run',
+      systemInstruction: 'Use the brief',
+    });
+    expect(mockGetContext).not.toHaveBeenCalled();
+    expect(mockModelsGenerateContent.mock.calls[0][0].config.systemInstruction).toBe(
+      'Use the brief',
+    );
+  });
+
   it('uses saved context with structured multimodal generation', async () => {
     mockGetContext.mockResolvedValue({
       systemPrompt: 'System context',

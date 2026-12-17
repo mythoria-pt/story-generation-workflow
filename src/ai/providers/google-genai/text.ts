@@ -197,11 +197,12 @@ export class GoogleGenAITextService implements ITextGenerationService {
   }
   async complete(prompt: string, options: TextGenerationOptions = {}): Promise<string> {
     try {
-      const context = options.contextId ? await contextManager.getContext(options.contextId) : null;
-      // Explicit instructions describe a self-contained request; do not duplicate its history.
-      const history = options.systemInstruction
-        ? []
-        : (context?.providerSpecificData.googleGenAI?.history ?? []);
+      // Self-contained outlines run before session initialization. Keep the ID for telemetry.
+      const context =
+        options.contextId && !options.systemInstruction
+          ? await contextManager.getContext(options.contextId)
+          : null;
+      const history = context?.providerSpecificData.googleGenAI?.history ?? [];
       const request = await this.prepareRequest(
         prompt,
         { ...options, systemInstruction: options.systemInstruction ?? context?.systemPrompt },
