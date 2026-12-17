@@ -135,7 +135,7 @@ describe('Biographer live gateway protocol', () => {
   }
 
   it('keeps the interview open when global setup fails and Vertex connects', async () => {
-    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live';
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-live-1';
     process.env.GOOGLE_GENAI_API_KEY = 'test-key';
     mockConnect.mockImplementationOnce(async ({ callbacks }) => {
       callbacks.onerror({});
@@ -144,7 +144,7 @@ describe('Biographer live gateway protocol', () => {
     const { socket, events } = await connectWhisperer();
     try {
       expect(mockConnect.mock.calls.map(([request]) => request.model)).toEqual([
-        'gemini-4-live',
+        'gemini-live-1',
         'gemini-3.8-live',
       ]);
       expect(events.filter((e) => e.type === 'ready')).toHaveLength(1);
@@ -154,16 +154,16 @@ describe('Biographer live gateway protocol', () => {
     }
   });
 
-  it('uses the selected 4 Live model and retries a receipt with the same event ID', async () => {
+  it('uses Gemini Live 1 and retries a receipt with the same event ID', async () => {
     const environment = jest.replaceProperty(process, 'env', {
       ...process.env,
-      BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+      BIOGRAPHER_LIVE_MODEL: 'gemini-live-1',
       GOOGLE_GENAI_API_KEY: 'test-key',
     });
     try {
       const { socket } = await connectWhisperer();
       try {
-        expect(mockConnect.mock.calls[0]?.[0].model).toBe('gemini-4-live');
+        expect(mockConnect.mock.calls[0]?.[0].model).toBe('gemini-live-1');
         const request = global.fetch as jest.Mock;
         request.mockResolvedValueOnce({ ok: false });
         serverEvent({
@@ -175,7 +175,7 @@ describe('Biographer live gateway protocol', () => {
         await waitFor(() => deliveries().length === 2);
         const [first, retry] = deliveries().map(([, options]) => JSON.parse(options.body));
         expect(first).toMatchObject({
-          model: 'gemini-4-live',
+          model: 'gemini-live-1',
           authorId,
           projectId,
           operation: 'interview',
@@ -744,6 +744,7 @@ describe('Biographer live gateway protocol', () => {
     await waitFor(() => events.some((event) => event.type === 'ready'));
     expect(mockSendContent).not.toHaveBeenCalled();
     const { systemInstruction } = mockConnect.mock.calls[0][0].config;
+    expect(systemInstruction).toContain('Speak only in European Portuguese (pt-PT)');
     expect(systemInstruction).toContain('Wait for the author to speak');
     expect(systemInstruction).toContain(
       'ask which player or other key person it should follow first',

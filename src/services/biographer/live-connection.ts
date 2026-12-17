@@ -4,20 +4,18 @@ import {
   type LiveCallbacks,
   type Session,
 } from '@google/genai';
-import { liveModel, type LiveUsage } from './live-usage.js';
-
-type Model = LiveUsage['model'];
+import { liveModel, type ActiveLiveModel } from './live-usage.js';
 
 interface Options {
   project: string;
   config: LiveConnectConfig;
-  callbacks: (model: Model) => LiveCallbacks;
+  callbacks: (model: ActiveLiveModel) => LiveCallbacks;
   cancelled: () => boolean;
   onFallback: () => void;
 }
 
-async function open(model: Model, options: Options): Promise<Session> {
-  const primary = model === 'gemini-4-live';
+async function open(model: ActiveLiveModel, options: Options): Promise<Session> {
+  const primary = model === 'gemini-live-1';
   const apiKey = process.env.GOOGLE_GENAI_API_KEY ?? '';
   const location = process.env.BIOGRAPHER_GOOGLE_LOCATION ?? 'eu';
   if (!primary && location !== 'eu') throw new Error('LIVE_EU_REQUIRED');
@@ -73,9 +71,10 @@ async function open(model: Model, options: Options): Promise<Session> {
 }
 
 export async function connectLive(options: Options): Promise<Session> {
-  if (liveModel() === 'gemini-4-live') {
+  const model = liveModel();
+  if (model === 'gemini-live-1') {
     try {
-      return await open('gemini-4-live', options);
+      return await open(model, options);
     } catch {
       if (options.cancelled()) throw new Error('LIVE_CANCELLED');
       options.onFallback();

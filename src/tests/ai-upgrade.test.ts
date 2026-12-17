@@ -9,7 +9,7 @@ const id = '22222222-2222-4222-8222-222222222222';
 it('uses the last periodic snapshot per turn and retains billed history on the next', () => {
   const emit = jest.fn();
   const meter = liveMeter(
-    { authorId: id, projectId: id, model: 'gemini-4-live', operation: 'interview' },
+    { authorId: id, projectId: id, model: 'gemini-live-1', operation: 'interview' },
     emit,
   );
   const snapshot = (n: number) =>
@@ -46,14 +46,14 @@ it('uses the last periodic snapshot per turn and retains billed history on the n
   expect(emit.mock.calls[1][0].eventId).not.toBe(emit.mock.calls[0][0].eventId);
   expect(liveUsage.safeParse({ ...emit.mock.calls[0][0], text: 'sensitive' }).success).toBe(false);
 });
-it('accepts 4 Live but rejects unintended models', () => {
+it('accepts Live 1 but rejects unintended models', () => {
   const replacement = jest.replaceProperty(process, 'env', {
     ...process.env,
-    BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+    BIOGRAPHER_LIVE_MODEL: 'gemini-live-1',
   });
   try {
-    expect(liveModel()).toBe('gemini-4-live');
-    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live-translate';
+    expect(liveModel()).toBe('gemini-live-1');
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live';
     expect(() => liveModel()).toThrow();
   } finally {
     replacement.restore();

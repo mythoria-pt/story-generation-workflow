@@ -56,7 +56,7 @@ images:
 substitutions:
   _GOOGLE_GENAI_IMAGE_MODEL: gemini-nano-banana-3
   # Set gemini-3.8-live for Vertex EU only.
-  _BIOGRAPHER_LIVE_MODEL: gemini-4-live
+  _BIOGRAPHER_LIVE_MODEL: gemini-live-1
   _SERVICE_NAME: 'story-generation-workflow'
   _REGION: 'europe-west9'
   _GIT_SHA: 'unknown'

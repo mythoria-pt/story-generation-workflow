@@ -46,10 +46,10 @@ describe('archived audio transcription', () => {
     expect(mockConnect.mock.calls[0]?.[0].model).toBe('gemini-3.8-live');
     expect(mockConnect.mock.calls[0]?.[0].config.responseModalities).toEqual(['AUDIO']);
   });
-  it('uses the selected 4 Live model and reports only usage for attributed dictation', async () => {
+  it('uses Gemini Live 1 and reports only usage for attributed dictation', async () => {
     const replacement = jest.replaceProperty(process, 'env', {
       ...process.env,
-      BIOGRAPHER_LIVE_MODEL: 'gemini-4-live',
+      BIOGRAPHER_LIVE_MODEL: 'gemini-live-1',
       GOOGLE_GENAI_API_KEY: 'test-key',
     });
     const id = '22222222-2222-4222-8222-222222222222';
@@ -71,11 +71,11 @@ describe('archived audio transcription', () => {
           attribution: { authorId: id, projectId: id },
         }),
       ).resolves.toEqual({ text: 'private words' });
-      expect(mockConnect.mock.calls[0][0].model).toBe('gemini-4-live');
+      expect(mockConnect.mock.calls[0][0].model).toBe('gemini-live-1');
       expect(mockReceipt).toHaveBeenCalledWith(
         expect.objectContaining({
           operation: 'dictation',
-          model: 'gemini-4-live',
+          model: 'gemini-live-1',
           estimated: true,
           inputTokens: 99,
           outputTokens: 8,
@@ -87,7 +87,7 @@ describe('archived audio transcription', () => {
     }
   });
   it('meters only Vertex EU when the global setup closes before dictation', async () => {
-    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-4-live';
+    process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-live-1';
     process.env.GOOGLE_GENAI_API_KEY = 'test-key';
     const id = '22222222-2222-4222-8222-222222222222';
     const send = jest.fn();

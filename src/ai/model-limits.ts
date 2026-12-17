@@ -12,7 +12,7 @@ const LIMITS: Record<string, ModelLimits> = {
   'gemini-2.5-flash-image-preview': { maxOutputTokens: 32768 },
   'gemini-3.1-flash-image': { maxOutputTokens: 32768 },
   'gemini-nano-banana-3': { maxOutputTokens: 65536 },
-  'gemini-4-live': { maxOutputTokens: 65536 },
+  'gemini-live-1': { maxOutputTokens: 65536 },
   'gemini-nano-banana-2.1': { maxOutputTokens: 32768 },
   'gemini-3-pro-image-preview': { maxOutputTokens: 32768 },
   // OpenAI GPT‑5 family (assumed: base 16k, mini 8k, nano 4k output cap)

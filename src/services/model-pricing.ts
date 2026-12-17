@@ -52,6 +52,8 @@ export interface PricingTier {
   effectiveFrom?: string;
   audioInputPer1M?: number;
   audioOutputPer1M?: number;
+  cachedAudioInputPer1M?: number;
+  cachedImageInputPer1M?: number;
   inputPer1M: number;
   cachedInputPer1M: number;
   /** Text / thinking / audio output rate. 0 when output tokens are not billed separately. */
@@ -131,6 +133,24 @@ export const MODEL_PRICING: ModelPricing[] = [
         defaultResolution: '2K',
         perImageByResolution: { '1K': 0.0336, '2K': 0.0504, '4K': 0.1134, '8K': 0.3402 },
         tokensPerImageByResolution: { '1K': 1120, '2K': 1680, '4K': 3780, '8K': 11340 },
+      },
+    ],
+  },
+  {
+    match: ['gemini-live-1'],
+    provider: 'google-genai',
+    kind: 'live',
+    billing: 'live',
+    tiers: [
+      {
+        inputPer1M: 0.75,
+        cachedInputPer1M: 0.0375,
+        outputPer1M: 4.5,
+        imageInputPer1M: 1,
+        cachedImageInputPer1M: 0.05,
+        audioInputPer1M: 3,
+        cachedAudioInputPer1M: 0.15,
+        audioOutputPer1M: 12,
       },
     ],
   },

@@ -75,6 +75,41 @@ describe('TokenUsageTrackingService', () => {
     expect(logger.info).toHaveBeenCalled();
   });
 
+  it('records Gemini Live 1 cached input by modality and charges each token once', async () => {
+    const values = jest.fn().mockResolvedValue(undefined);
+    mockDb.insert.mockReturnValue({ values });
+
+    await service.recordUsage({
+      authorId: 'a1',
+      storyId: 'biographer:project',
+      action: 'audio_generation',
+      aiModel: 'gemini-live-1',
+      inputTokens: 1700,
+      audioInputTokens: 1000,
+      imageInputTokens: 500,
+      cachedTextTokens: 100,
+      cachedAudioTokens: 400,
+      cachedImageTokens: 200,
+      outputTokens: 550,
+      audioOutputTokens: 500,
+      inputPromptJson: {},
+    });
+
+    const usageRecord = values.mock.calls[0][0];
+    expect(usageRecord.inputPromptJson).toEqual({
+      cachedTextTokens: 100,
+      cachedAudioTokens: 400,
+      cachedImageTokens: 200,
+      imageInputTokens: 500,
+    });
+    const inputCostUsd = 100 * 0.75 + 100 * 0.0375 + 600 * 3 + 400 * 0.15 + 300 + 200 * 0.05;
+    const outputCostUsd = 50 * 4.5 + 500 * 12;
+    expect(Number(usageRecord.estimatedCostInEuros)).toBeCloseTo(
+      ((inputCostUsd + outputCostUsd) / 1e6) * 0.92,
+      10,
+    );
+  });
+
   it('calculates cost for OpenAI GPT-5.5 model', () => {
     const estimation = (service as any).calculateCost({
       provider: 'openai',
@@ -389,7 +424,7 @@ describe('TokenUsageTrackingService', () => {
       }
     });
 
-    it.each(['gemini-3.8-live', 'gemini-4-live'])(
+    it.each(['gemini-3.8-live', 'gemini-4-live', 'gemini-live-1'])(
       'charges %s by modality without double counting transcripts',
       (model) => {
         const result = service['calculateCost']({

@@ -34,6 +34,7 @@ it('uses the global Live API and never replays an established session', async ()
     apiVersion: 'v1beta',
     apiKey: 'fixture',
   });
+  expect(mockConnect.mock.calls[0][0].model).toBe('gemini-live-1');
   mockConnect.mock.calls[0][0].callbacks.onclose({});
   expect(opts.callbacks.mock.results[0]!.value.onclose).toHaveBeenCalled();
   expect(mockConnect).toHaveBeenCalledTimes(1);
@@ -54,12 +55,25 @@ it('isolates failed sockets and selects Vertex EU exactly once', async () => {
     location: 'eu',
   });
   expect(opts.callbacks).toHaveBeenLastCalledWith('gemini-3.8-live');
+  expect(mockConnect.mock.calls.map(([request]) => request.model)).toEqual([
+    'gemini-live-1',
+    'gemini-3.8-live',
+  ]);
   const stale = mockConnect.mock.calls[0][0].callbacks;
   stale.onclose({});
   stale.onmessage({});
   expect(opts.callbacks.mock.results[0]!.value.onmessage).not.toHaveBeenCalled();
   expect(opts.callbacks.mock.results[0]!.value.onclose).not.toHaveBeenCalled();
   expect(opts.onFallback).toHaveBeenCalledTimes(1);
+});
+
+it('uses only Vertex EU when Gemini 3.8 is selected', async () => {
+  process.env.BIOGRAPHER_LIVE_MODEL = 'gemini-3.8-live';
+  const opts = options();
+  mockConnect.mockResolvedValueOnce({ close: jest.fn() });
+  await connectLive(opts);
+  expect(mockConnect.mock.calls.map(([request]) => request.model)).toEqual(['gemini-3.8-live']);
+  expect(opts.onFallback).not.toHaveBeenCalled();
 });
 it('closes a late primary after setup timeout', async () => {
   jest.useFakeTimers();

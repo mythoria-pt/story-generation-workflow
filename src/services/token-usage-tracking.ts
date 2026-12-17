@@ -24,7 +24,13 @@ const warnedUnknownModels = new Set<string>();
 /** Legacy 'standard'/'hd' values map to medium/high; 'auto' is billed as medium. */
 export type ImageQualityInput = 'standard' | 'hd' | 'auto' | ImageQualityLevel;
 
-export interface TokenUsageRequest {
+interface LiveCachedInputTokens {
+  cachedTextTokens?: number | undefined;
+  cachedAudioTokens?: number | undefined;
+  cachedImageTokens?: number | undefined;
+}
+
+export interface TokenUsageRequest extends LiveCachedInputTokens {
   tokenUsageId?: string;
   authorId: string;
   storyId: string;
@@ -51,7 +57,7 @@ export interface TokenUsageRequest {
   cachedInputTokens?: number;
   imageQuality?: ImageQualityInput;
   imageSize?: string;
-  /** Number of uncached input tokens used by reference images, when measured. */
+  /** Image input tokens when measured. Live receipts include cached tokens in this count. */
   imageInputTokens?: number;
   audioInputTokens?: number;
   audioOutputTokens?: number;
@@ -60,7 +66,7 @@ export interface TokenUsageRequest {
   inputPromptJson: Record<string, unknown>;
 }
 
-export interface CostEstimation {
+export interface CostEstimation extends LiveCachedInputTokens {
   provider: 'openai' | 'google-genai' | 'unknown';
   model: string;
   inputTokens: number;
@@ -90,6 +96,9 @@ export class TokenUsageTrackingService {
         model: request.aiModel,
         inputTokens: request.inputTokens,
         outputTokens: request.outputTokens,
+        cachedTextTokens: request.cachedTextTokens,
+        cachedAudioTokens: request.cachedAudioTokens,
+        cachedImageTokens: request.cachedImageTokens,
         estimatedCostInEuros: 0, // Will be calculated
       };
 
@@ -121,6 +130,15 @@ export class TokenUsageTrackingService {
         ...request.inputPromptJson,
         ...(billingRunId && { billingRunId }),
         ...(request.cachedInputTokens ? { cachedInputTokens: request.cachedInputTokens } : {}),
+        ...(request.cachedTextTokens !== undefined && {
+          cachedTextTokens: request.cachedTextTokens,
+        }),
+        ...(request.cachedAudioTokens !== undefined && {
+          cachedAudioTokens: request.cachedAudioTokens,
+        }),
+        ...(request.cachedImageTokens !== undefined && {
+          cachedImageTokens: request.cachedImageTokens,
+        }),
         ...(request.imageQuality ? { imageQuality: request.imageQuality } : {}),
         ...(request.imageSize ? { imageSize: request.imageSize } : {}),
         ...(request.imageInputTokens !== undefined && {
@@ -245,9 +263,23 @@ export class TokenUsageTrackingService {
         estimation.audioInputTokens ?? 0,
       );
       const audioOut = Math.min(estimation.outputTokens, estimation.audioOutputTokens ?? 0);
+      const audioInputRate = tier.audioInputPer1M ?? tier.inputPer1M;
+      const imageInputRate = tier.imageInputPer1M ?? tier.inputPer1M;
+      // The modality totals already include cached tokens. Reprice the cached subsets once.
+      const cachedText = Math.min(
+        regularInputTokens - imageInputTokens - audioIn,
+        estimation.cachedTextTokens ?? 0,
+      );
+      const cachedAudio = Math.min(audioIn, estimation.cachedAudioTokens ?? 0);
+      const cachedImage = Math.min(imageInputTokens, estimation.cachedImageTokens ?? 0);
+      const cachedDiscount =
+        cachedText * (tier.inputPer1M - tier.cachedInputPer1M) +
+        cachedAudio * (audioInputRate - (tier.cachedAudioInputPer1M ?? audioInputRate)) +
+        cachedImage * (imageInputRate - (tier.cachedImageInputPer1M ?? imageInputRate));
       totalCostUSD =
         inputCostUSD +
-        (audioIn * ((tier.audioInputPer1M ?? tier.inputPer1M) - tier.inputPer1M) +
+        (audioIn * (audioInputRate - tier.inputPer1M) -
+          cachedDiscount +
           audioOut * (tier.audioOutputPer1M ?? tier.outputPer1M) +
           (estimation.outputTokens - audioOut) * tier.outputPer1M) /
           1_000_000;

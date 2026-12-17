@@ -70,7 +70,7 @@ export const envManifest: EnvVarDescriptor[] = [
     name: 'BIOGRAPHER_LIVE_MODEL',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],
-    default: 'gemini-4-live',
+    default: 'gemini-live-1',
     source: 'substitution',
     note: 'Global Developer API with Vertex EU setup fallback. Select gemini-3.8-live for EU only.',
   },

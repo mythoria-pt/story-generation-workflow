@@ -27,7 +27,7 @@ steps:
       - '--quiet'
 substitutions:
   # Set gemini-3.8-live for Vertex EU only.
-  _BIOGRAPHER_LIVE_MODEL: gemini-4-live
+  _BIOGRAPHER_LIVE_MODEL: gemini-live-1
   _SERVICE_NAME: biographer-live
   _REGION: europe-west9
   # Required substitutions intentionally have no usable defaults.

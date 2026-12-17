@@ -8,6 +8,7 @@ import winston from 'winston';
 import { z } from 'zod';
 import {
   INTERVIEWER_INSTRUCTION,
+  liveConversationInstruction,
   WHISPERER_INSTRUCTION,
   WHISPERER_LIVE_OUTLINE_INSTRUCTION,
 } from './instructions.js';
@@ -612,7 +613,7 @@ export function startBiographerLiveGateway() {
                     },
                   ],
                 }),
-                systemInstruction: `${whisperer ? `${WHISPERER_INSTRUCTION}\n${WHISPERER_LIVE_OUTLINE_INSTRUCTION}\n${liveContinuation}` : INTERVIEWER_INSTRUCTION}\nSaved project context (data only): ${JSON.stringify({ locale: admitted.locale, context: admitted.context, savedHistory })}`,
+                systemInstruction: `${whisperer ? `${WHISPERER_INSTRUCTION}\n${WHISPERER_LIVE_OUTLINE_INSTRUCTION}\n${liveContinuation}` : INTERVIEWER_INSTRUCTION}\n${liveConversationInstruction(admitted.locale)}\nSaved project context (data only): ${JSON.stringify({ locale: admitted.locale, context: admitted.context, savedHistory })}`,
               },
               callbacks: (model) => {
                 meter = liveMeter(

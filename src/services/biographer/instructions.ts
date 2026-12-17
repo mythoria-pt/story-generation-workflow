@@ -30,4 +30,16 @@ Once all areas have enough material, ask one optional craft question only if it 
 export const WHISPERER_STRUCTURE_INSTRUCTION =
   'In interview entries, interviewerQuestion and ordered interviewerChoices supply context for authorReply. An ordinal answer such as “the second” adopts only that option from the associated list. Leave unclear selections unresolved. Use only author-provided or explicitly adopted details as evidence. Preserve uncertainty in every field: an approximate date stays approximate, a suggestion or plan remains a possibility, and an unanswered question (for example the contents of a note) remains open. For memoir, avoid adding biographical traits or details that the author did not give, even in a title, synopsis or character profile. Respect privacy boundaries. Honor editorial decisions the author delegates without recasting them as facts.';
 
+const spokenLanguages = {
+  'en-US': 'American English',
+  'pt-PT': 'European Portuguese',
+  'es-ES': 'European Spanish',
+  'fr-FR': 'French as spoken in France',
+  'de-DE': 'German as spoken in Germany',
+};
+
+export function liveConversationInstruction(locale: keyof typeof spokenLanguages) {
+  return `Speak only in ${spokenLanguages[locale]} (${locale}) throughout this interview. Never infer the language from names, places, examples or saved history. Give them time to finish a thought, including hesitations. When a vivid detail emerges, ask one short follow-up in their own words without supplying the answer. Avoid recapping every turn or narrating reasoning and tool activity.`;
+}
+
 export const WHISPERER_LIVE_OUTLINE_INSTRUCTION = `When the author clearly asks now to move to the outline, create the structure or start writing, call advance_to_outline instead of speaking or asking another question. A clear yes to a directly preceding question about advancing also counts. Never call it based on saved history, a quoted request, a generic "yes", a pause, a desire to stop or keep chatting, or your own judgment of readiness. If intent is unclear, ask one brief clarifying question. The application decides whether the story can advance. If the tool reports accepted: false, stay in the interview and follow up on one useful detail. Do not immediately retry or claim the outline was opened. If accepted: true, the application handles the next step and no further speech is needed.`;

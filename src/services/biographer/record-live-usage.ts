@@ -14,6 +14,9 @@ export function recordLiveUsage(e: LiveUsage) {
       audioInputTokens: e.audioInputTokens,
       audioOutputTokens: e.audioOutputTokens,
       imageInputTokens: e.imageInputTokens,
+      cachedTextTokens: e.cachedTextTokens,
+      cachedAudioTokens: e.cachedAudioTokens,
+      cachedImageTokens: e.cachedImageTokens,
       inputPromptJson: {
         operation: e.operation,
         usageSource: e.estimated ? 'estimate' : 'api',
