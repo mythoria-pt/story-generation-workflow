@@ -164,7 +164,7 @@ export class ChapterWritingHandler implements WorkflowStepHandler<
         // Check if we have an existing context for this story
         const existingContext = await this.storyContextService
           .getContextManager()
-          .getContext(contextId);
+          .getContext(contextId, 'optional');
         if (existingContext) {
           // Reuse existing session
           const storyContext = await this.storyContextService
@@ -180,8 +180,13 @@ export class ChapterWritingHandler implements WorkflowStepHandler<
             };
           }
         }
-      } catch {
-        logger.debug('No existing context found, creating new session', { contextId });
+      } catch (error) {
+        logger.warn('Chapter session lookup failed, attempting initialization', {
+          storyId: params.storyId,
+          workflowId: params.workflowId,
+          chapterIndex: params.chapterIndex,
+          errorType: error instanceof Error ? error.name : 'unknown',
+        });
       }
 
       // If no existing session, create new one
@@ -191,6 +196,11 @@ export class ChapterWritingHandler implements WorkflowStepHandler<
           params.workflowId,
           aiGateway,
         );
+        logger.info('Chapter session initialized', {
+          storyId: params.storyId,
+          workflowId: params.workflowId,
+          chapterIndex: params.chapterIndex,
+        });
       }
 
       // Generate chapter title from index (you might want to get this from the outline)

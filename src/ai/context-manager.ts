@@ -61,10 +61,13 @@ export class AIContextManager {
   /**
    * Get context data
    */
-  async getContext(contextId: string): Promise<ContextData | null> {
+  async getContext(
+    contextId: string,
+    lookup: 'required' | 'optional' = 'required',
+  ): Promise<ContextData | null> {
     const context = this.contexts.get(contextId);
     if (!context) {
-      log.warn('Context not found', { contextId });
+      if (lookup === 'required') log.warn('Context not found', { contextId });
       return null;
     }
 

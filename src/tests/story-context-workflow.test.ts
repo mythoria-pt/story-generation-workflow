@@ -304,7 +304,7 @@ describe('ChapterWritingHandler', () => {
       chapterIndex: 1,
     });
 
-    expect(contextManager.getContext).toHaveBeenCalledWith('story-1-wf-1');
+    expect(contextManager.getContext).toHaveBeenCalledWith('story-1-wf-1', 'optional');
     expect(StoryContextService.prototype.initializeStorySession).not.toHaveBeenCalled();
     expect(StoryContextService.prototype.generateChapter).toHaveBeenCalledWith(
       expect.objectContaining({ contextId: 'story-1-wf-1' }),
