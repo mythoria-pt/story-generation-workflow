@@ -40,7 +40,7 @@ describe('TokenUsageTrackingService', () => {
       authorId: 'author',
       storyId: 'story',
       action: 'chapter_writing' as const,
-      aiModel: 'gemini-4-hydrogen',
+      aiModel: 'gemini-helium',
       inputTokens: 100,
       outputTokens: 30,
       cachedInputTokens: 20,
@@ -528,7 +528,7 @@ describe('TokenUsageTrackingService', () => {
       });
     });
 
-    it('falls back to gemini-4-hydrogen rates and warns once for unknown Google models', () => {
+    it('falls back to gemini-helium rates and warns once for unknown Google models', () => {
       const model = 'gemini-unknown-warn-once';
       const first = cost('google-genai', model, { timestamp: NOW });
       const second = cost('google-genai', model, { timestamp: NOW });
@@ -541,7 +541,7 @@ describe('TokenUsageTrackingService', () => {
       expect(warns[0]?.[1]).toMatchObject({
         model,
         provider: 'google-genai',
-        fallback: 'gemini-4-hydrogen',
+        fallback: 'gemini-helium',
       });
     });
 

@@ -16,21 +16,22 @@ import type {
 import { contextManager } from '../../context-manager.js';
 import { logger } from '@/config/logger.js';
 
-export const HYDROGEN_MODEL = 'gemini-4-hydrogen';
+export const LEGACY_HYDROGEN_MODEL = 'gemini-4-hydrogen';
+export const HELIUM_MODEL = 'gemini-helium';
 export const NEON_MODEL = 'gemini-4-neon';
-export const HYDROGEN_CONTEXT_TOKENS = 1_048_576;
-export const HYDROGEN_HEADROOM_TOKENS = 8192;
+export const GEMINI_CONTEXT_TOKENS = 1_048_576;
+export const GEMINI_HEADROOM_TOKENS = 8192;
 export interface GoogleGenAITextConfig {
   apiKey: string;
   model?: string;
   premiumBook?: boolean;
 }
-export interface HydrogenRequest {
+export interface GeminiTextRequest {
   model: string;
   contents: Content[];
   config: GenerateContentConfig;
 }
-export interface HydrogenSegment {
+export interface GeminiTextSegment {
   parts: Part[];
   finishReason: string;
   continuationToken?: string;
@@ -62,11 +63,15 @@ function googleTextUsage(response: GenerateContentResponse, model: string): Text
 
 export class GoogleGenAITextService implements ITextGenerationService {
   private genAI: GoogleGenAI;
-  private readonly model: typeof HYDROGEN_MODEL | typeof NEON_MODEL;
+  private readonly model: typeof LEGACY_HYDROGEN_MODEL | typeof HELIUM_MODEL | typeof NEON_MODEL;
 
   constructor(config: GoogleGenAITextConfig) {
-    const model = config.model ?? HYDROGEN_MODEL;
-    if (model !== HYDROGEN_MODEL && !(config.premiumBook && model === NEON_MODEL))
+    const model = config.model ?? HELIUM_MODEL;
+    if (
+      model !== HELIUM_MODEL &&
+      model !== LEGACY_HYDROGEN_MODEL &&
+      !(config.premiumBook && model === NEON_MODEL)
+    )
       throw new Error('Unsupported Gemini text generation model');
     this.model = model;
     this.genAI = new GoogleGenAI({ apiKey: config.apiKey, apiVersion: 'v1beta' });
@@ -84,13 +89,17 @@ export class GoogleGenAITextService implements ITextGenerationService {
     prompt: string,
     options: TextGenerationOptions = {},
     history: Content[] = [],
-  ): Promise<HydrogenRequest> {
+  ): Promise<GeminiTextRequest> {
     this.assertModel(options.model);
+    const level =
+      options.thinkingLevel ??
+      (this.model === HELIUM_MODEL ? process.env.GOOGLE_GENAI_THINKING_LEVEL : undefined) ??
+      'high';
     if (
-      options.thinkingLevel &&
-      !['low', 'medium', 'high', 'xhigh'].includes(options.thinkingLevel)
+      !(this.model === HELIUM_MODEL && level === 'minimal') &&
+      !['low', 'medium', 'high', 'xhigh'].includes(level)
     )
-      throw new Error('Unsupported Hydrogen thinking level');
+      throw new Error('Unsupported Gemini thinking level');
     const parts: Part[] = [{ text: prompt }];
     for (const media of options.mediaParts ?? [])
       parts.push({
@@ -99,7 +108,7 @@ export class GoogleGenAITextService implements ITextGenerationService {
     const config: GenerateContentConfig = {
       maxOutputTokens: options.maxTokens ?? 65536,
       thinkingConfig: {
-        thinkingLevel: (options.thinkingLevel ?? 'high').toUpperCase() as ThinkingLevel,
+        thinkingLevel: level.toUpperCase() as ThinkingLevel,
       },
       ...(options.systemInstruction && { systemInstruction: options.systemInstruction }),
       ...(options.jsonSchema && {
@@ -120,9 +129,9 @@ export class GoogleGenAITextService implements ITextGenerationService {
     if (
       !Number.isInteger(requestedOutput) ||
       requestedOutput < 1 ||
-      requestedOutput > HYDROGEN_CONTEXT_TOKENS
+      requestedOutput > GEMINI_CONTEXT_TOKENS
     )
-      throw new Error('Invalid Hydrogen output budget');
+      throw new Error('Invalid Gemini output budget');
     const contents = [...history, { role: 'user', parts }];
     // Developer API countTokens rejects systemInstruction/tools config fields. Count their
     // serialized text alongside contents and retain headroom for wire-format overhead.
@@ -138,17 +147,17 @@ export class GoogleGenAITextService implements ITextGenerationService {
         httpOptions: { timeout: 50000, retryOptions: { attempts: 1 } },
       },
     });
-    if (count.totalTokens == null) throw new Error('Hydrogen input token count unavailable');
-    const available = HYDROGEN_CONTEXT_TOKENS - count.totalTokens - HYDROGEN_HEADROOM_TOKENS;
-    if (available < 1) throw new Error('Story context exceeds Hydrogen capacity');
+    if (count.totalTokens == null) throw new Error('Helium input token count unavailable');
+    const available = GEMINI_CONTEXT_TOKENS - count.totalTokens - GEMINI_HEADROOM_TOKENS;
+    if (available < 1) throw new Error('Story context exceeds Gemini capacity');
     config.maxOutputTokens = Math.min(requestedOutput, available);
     return { model: this.model, contents, config };
   }
   async generateSegment(
-    request: HydrogenRequest,
+    request: GeminiTextRequest,
     continuationToken?: string,
     signal?: AbortSignal,
-  ): Promise<HydrogenSegment> {
+  ): Promise<GeminiTextSegment> {
     this.assertModel(request.model);
     const response = await this.genAI.models.generateContent({
       ...request,
@@ -165,7 +174,7 @@ export class GoogleGenAITextService implements ITextGenerationService {
       response;
     const candidate = raw.candidates?.[0];
     const reason = raw.promptFeedback?.blockReason ?? candidate?.finishReason;
-    const segment: HydrogenSegment = {
+    const segment: GeminiTextSegment = {
       parts: candidate?.content?.parts ?? [],
       finishReason: candidate?.finishReason ?? (raw.text ? 'STOP' : 'UNKNOWN'),
       usage: googleTextUsage(response, this.model),
@@ -220,10 +229,10 @@ export class GoogleGenAITextService implements ITextGenerationService {
           continue;
         }
         if (segment.finishReason !== 'STOP')
-          throw Object.assign(
-            new Error(`Hydrogen generation incomplete: ${segment.finishReason}`),
-            { code: 'INCOMPLETE_OUTPUT', finishReason: segment.finishReason },
-          );
+          throw Object.assign(new Error(`Helium generation incomplete: ${segment.finishReason}`), {
+            code: 'INCOMPLETE_OUTPUT',
+            finishReason: segment.finishReason,
+          });
         const text = parts
           .filter((part) => !part.thought)
           .map((part) => part.text ?? '')
@@ -235,7 +244,7 @@ export class GoogleGenAITextService implements ITextGenerationService {
           });
         return text;
       }
-      throw new Error('Hydrogen continuation segment limit exceeded');
+      throw new Error('Helium continuation segment limit exceeded');
     } catch (error) {
       const failure = error as {
         code?: string;

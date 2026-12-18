@@ -55,12 +55,39 @@ function buildTextResponse(text: string) {
   };
 }
 
-describe('GoogleGenAITextService Hydrogen requests', () => {
+describe('GoogleGenAITextService Helium requests', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetContext.mockResolvedValue(null);
     mockCountTokens.mockResolvedValue({ totalTokens: 17 });
     mockModelsGenerateContent.mockResolvedValue(buildTextResponse('stateless'));
+  });
+
+  it('defaults to high and keeps long decode enabled for multi-hop stories', async () => {
+    const service = new GoogleGenAITextService({ apiKey: 'test-key' });
+    const request = await service.prepareRequest('Story', { maxTokens: 262144 });
+    expect(request.config).toMatchObject({
+      maxOutputTokens: 262144,
+      thinkingConfig: { thinkingLevel: 'HIGH' },
+    });
+  });
+
+  it('honors the configured Helium default without overriding helper requests', async () => {
+    const previous = process.env.GOOGLE_GENAI_THINKING_LEVEL;
+    try {
+      process.env.GOOGLE_GENAI_THINKING_LEVEL = 'medium';
+      const service = new GoogleGenAITextService({ apiKey: 'test-key' });
+      expect((await service.prepareRequest('Story', {})).config.thinkingConfig?.thinkingLevel).toBe(
+        'MEDIUM',
+      );
+      expect(
+        (await service.prepareRequest('Check', { thinkingLevel: 'low' })).config.thinkingConfig
+          ?.thinkingLevel,
+      ).toBe('LOW');
+    } finally {
+      if (previous === undefined) delete process.env.GOOGLE_GENAI_THINKING_LEVEL;
+      else process.env.GOOGLE_GENAI_THINKING_LEVEL = previous;
+    }
   });
 
   it('uses native structured output and omits deprecated sampling parameters', async () => {
@@ -78,7 +105,7 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
     });
 
     const request = mockModelsGenerateContent.mock.calls[0][0];
-    expect(request.model).toBe('gemini-4-hydrogen');
+    expect(request.model).toBe('gemini-helium');
     expect(request.config.tools).toEqual([{ googleSearch: {} }]);
     expect(request.config.responseMimeType).toBe('application/json');
     expect(request.config.responseJsonSchema).toEqual({
@@ -165,7 +192,7 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
         await expect(
           generatePremiumText(
             { storyId: 'story', ownerId: 'owner', revision: 'revision' },
-            { provider: 'google-genai', model: 'gemini-4-hydrogen' },
+            { provider: 'google-genai', model: 'gemini-helium' },
             phase,
             'Prompt',
             z.object({ answer: z.string() }),
@@ -203,7 +230,7 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
       await expect(
         generatePremiumText(
           { storyId: 'story', ownerId: 'owner', revision: 'revision' },
-          { provider: 'google-genai', model: 'gemini-4-hydrogen' },
+          { provider: 'google-genai', model: 'gemini-helium' },
           'shot-plan-spread-2',
           'Private story prompt',
           z.object({ scene: z.string().max(1200) }),
@@ -232,13 +259,16 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
   });
 
   it.each([
+    ['minimal', 'MINIMAL'],
+    ['medium', 'MEDIUM'],
+    ['xhigh', 'XHIGH'],
     ['low', 'LOW'],
     ['high', 'HIGH'],
-  ] as const)('sends %s thinking with Gemini 4 Hydrogen', async (level, expected) => {
+  ] as const)('sends %s thinking with Gemini Helium', async (level, expected) => {
     const service = new GoogleGenAITextService({ apiKey: 'test-key' });
-    await service.complete('Test prompt', { model: 'gemini-4-hydrogen', thinkingLevel: level });
+    await service.complete('Test prompt', { model: 'gemini-helium', thinkingLevel: level });
     expect(mockModelsGenerateContent.mock.calls[0][0]).toMatchObject({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
       config: { thinkingConfig: { thinkingLevel: expected } },
     });
   });
@@ -345,7 +375,7 @@ describe('GoogleGenAITextService Hydrogen requests', () => {
     });
   });
   it('forwards cancellation and omits private provider errors and prompt previews', async () => {
-    const service = new GoogleGenAITextService({ apiKey: 'test-key', model: 'gemini-4-hydrogen' });
+    const service = new GoogleGenAITextService({ apiKey: 'test-key', model: 'gemini-helium' });
     const signal = new AbortController().signal;
     mockModelsGenerateContent.mockRejectedValue(new Error('PRIVATE PROVIDER CONTENT'));
     await expect(

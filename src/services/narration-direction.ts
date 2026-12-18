@@ -279,7 +279,7 @@ export function shouldDirectNarration(provider: TTSProvider): boolean {
 /** Text model for the director: TTS_DIRECTION_MODEL, else the default Gemini text model. */
 export function getNarrationDirectionModel(): string {
   const env = getEnvironment();
-  return env.TTS_DIRECTION_MODEL?.trim() || env.GOOGLE_GENAI_MODEL || 'gemini-4-hydrogen';
+  return env.TTS_DIRECTION_MODEL?.trim() || env.GOOGLE_GENAI_MODEL || 'gemini-helium';
 }
 
 const AUDIENCE_GUIDANCE: Record<string, string> = {

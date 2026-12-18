@@ -100,7 +100,7 @@ export interface ResolvedPricing {
 export const USD_TO_EUR = 0.92;
 
 /** Model whose rates are used for unknown Google models. */
-export const GOOGLE_FALLBACK_MODEL = 'gemini-4-hydrogen';
+export const GOOGLE_FALLBACK_MODEL = 'gemini-helium';
 
 /** Model whose rates are used for unknown Google TTS models (never text rates). */
 export const GOOGLE_TTS_FALLBACK_MODEL = 'gemini-3.8-flash-tts';
@@ -367,7 +367,7 @@ export const MODEL_PRICING: ModelPricing[] = [
     tiers: [{ inputPer1M: 3, cachedInputPer1M: 0.15, outputPer1M: 15 }],
   },
   {
-    match: ['gemini-4-hydrogen'],
+    match: ['gemini-helium', 'gemini-4-hydrogen'],
     provider: 'google-genai',
     kind: 'text',
     billing: 'tokens',

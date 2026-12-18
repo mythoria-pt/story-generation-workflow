@@ -223,7 +223,7 @@ describe('story structure confirmed protagonist reference', () => {
         { allowFallback: false },
       );
       expect(options).toMatchObject({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         privateContent: true,
         thinkingLevel: 'high',
       });

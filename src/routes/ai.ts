@@ -474,7 +474,7 @@ router.post('/text/outline', async (req, res) => {
     if (textProvider === 'openai') {
       outlineModel = process.env.OPENAI_BASE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-5.5';
     } else if (textProvider === 'google-genai') {
-      outlineModel = process.env.GOOGLE_GENAI_MODEL || 'gemini-4-hydrogen';
+      outlineModel = process.env.GOOGLE_GENAI_MODEL || 'gemini-helium';
     } else {
       outlineModel = 'gpt-5.5';
     }

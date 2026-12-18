@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 const mockEnv = {
   TTS_EXPRESSIVE_DIRECTION_ENABLED: false,
   TTS_DIRECTION_MODEL: undefined as string | undefined,
-  GOOGLE_GENAI_MODEL: 'gemini-4-hydrogen',
+  GOOGLE_GENAI_MODEL: 'gemini-helium',
 };
 
 jest.mock('@/config/environment.js', () => ({
@@ -341,7 +341,7 @@ describe('directNarration', () => {
     });
 
     it('returns validated segments and tracks the call as audio_generation/narration_direction', async () => {
-      mockEnv.TTS_DIRECTION_MODEL = 'gemini-4-hydrogen';
+      mockEnv.TTS_DIRECTION_MODEL = 'gemini-helium';
       complete.mockResolvedValue(
         JSON.stringify({
           segments: [{ text: ORIGINAL, style: 'bright and curious' }],
@@ -368,7 +368,7 @@ describe('directNarration', () => {
       expect(prompt).toContain('<story_language>pt-PT</story_language>');
       expect(prompt).toContain('<whispers>');
       expect(options).toMatchObject({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         thinkingLevel: 'low',
         privateContent: true,
       });
@@ -389,7 +389,7 @@ describe('directNarration', () => {
         expect.objectContaining({ operation: 'narration_direction' }),
       );
       expect((complete.mock.calls[0] as [string, { model: string }])[1].model).toBe(
-        'gemini-4-hydrogen',
+        'gemini-helium',
       );
     });
 

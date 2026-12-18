@@ -289,7 +289,7 @@ export class TextGenerationMiddleware implements ITextGenerationService {
     if (provider === 'openai') {
       return process.env.OPENAI_BASE_MODEL || process.env.OPENAI_TEXT_MODEL || 'gpt-5.5';
     } else if (provider === 'google-genai') {
-      return process.env.GOOGLE_GENAI_MODEL || 'gemini-4-hydrogen';
+      return process.env.GOOGLE_GENAI_MODEL || 'gemini-helium';
     }
 
     return 'unknown';

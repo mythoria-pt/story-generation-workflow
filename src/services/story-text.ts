@@ -7,8 +7,9 @@ import { acquireDatabaseClient } from '@/db/connection.js';
 import { getAIGateway } from '@/ai/gateway-singleton.js';
 import {
   GoogleGenAITextService,
-  HYDROGEN_MODEL,
-  type HydrogenRequest,
+  HELIUM_MODEL,
+  LEGACY_HYDROGEN_MODEL,
+  type GeminiTextRequest,
 } from '@/ai/providers/google-genai/text.js';
 import type { TextGenerationUsage } from '@/ai/interfaces.js';
 import { RunsService } from './runs.js';
@@ -51,7 +52,7 @@ const outlineSchema = z
   .passthrough();
 type Chapter = { chapterNumber: number; htmlContent: string; id: string };
 interface Operation {
-  request: HydrogenRequest;
+  request: GeminiTextRequest;
   parts: Part[];
   token?: string;
   segment: number;
@@ -62,6 +63,7 @@ interface Operation {
 }
 interface State {
   version: 1;
+  model?: typeof HELIUM_MODEL | typeof LEGACY_HYDROGEN_MODEL;
   promptVersion: string;
   mode: StoryTextMode;
   originalMode: StoryTextMode;
@@ -132,7 +134,7 @@ export class StoryTextService {
       result: {
         path,
         mode: state.mode,
-        model: HYDROGEN_MODEL,
+        model: state.model ?? LEGACY_HYDROGEN_MODEL,
         promptVersion: state.promptVersion,
         ...(completed && {
           originalMode: state.originalMode,
@@ -224,6 +226,7 @@ export class StoryTextService {
     });
     const state: State = {
       version: 1,
+      model: HELIUM_MODEL,
       promptVersion: 'hydrogen-v3',
       mode,
       originalMode: mode,
@@ -262,7 +265,7 @@ export class StoryTextService {
       const state = await this.initialize(runId);
       return {
         mode: state.mode,
-        model: HYDROGEN_MODEL,
+        model: state.model ?? LEGACY_HYDROGEN_MODEL,
         chapterCount: state.outline.chapters.length,
       };
     });
@@ -307,9 +310,16 @@ export class StoryTextService {
         )
       )
         throw Object.assign(new Error('Previous chapters missing from this run'), { status: 409 });
-      const service = getAIGateway().getTextService();
+      // Checkpoints written before Helium have no model field.
+      const service =
+        state.model === HELIUM_MODEL
+          ? getAIGateway().getTextService()
+          : new GoogleGenAITextService({
+              apiKey: getEnvironment().GOOGLE_GENAI_API_KEY ?? '',
+              model: LEGACY_HYDROGEN_MODEL,
+            });
       if (!(service instanceof GoogleGenAITextService))
-        throw new Error('Durable story generation requires Hydrogen');
+        throw new Error('Durable story generation requires Gemini');
       if (
         !state.operation &&
         !state.drafts.some((chapter) => !state.completed.includes(chapter.chapterNumber))
@@ -331,7 +341,8 @@ export class StoryTextService {
           {
             systemInstruction: prompt.systemInstruction,
             signal,
-            thinkingLevel: 'high',
+            thinkingLevel:
+              state.model === HELIUM_MODEL ? getEnvironment().GOOGLE_GENAI_THINKING_LEVEL : 'high',
             maxTokens: state.mode === 'whole_story' ? state.wholeBudget : state.chapterBudget,
             ...(state.mode === 'whole_story' && { jsonSchema: wholeStorySchema }),
           },
@@ -478,13 +489,13 @@ export class StoryTextService {
     details: Record<string, unknown> = {},
   ): TokenUsageRequest {
     if (usage.inputTokens == null || usage.outputTokens == null)
-      throw new Error('Hydrogen segment usage unavailable');
+      throw new Error('Gemini segment usage unavailable');
     return {
       tokenUsageId: randomUUID(),
       authorId: state.authorId,
       storyId: state.storyId,
       action: 'chapter_writing',
-      aiModel: HYDROGEN_MODEL,
+      aiModel: state.model ?? LEGACY_HYDROGEN_MODEL,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       cachedInputTokens: usage.cachedInputTokens ?? 0,

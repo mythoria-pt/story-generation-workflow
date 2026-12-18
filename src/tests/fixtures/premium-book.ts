@@ -121,7 +121,7 @@ export function premiumManifestFixture(mixed = true, dedication = '') {
       spreadSize: '3840x1952',
       squareSize: '1536x1536',
     },
-    textConfig: { provider: 'google-genai', model: 'gemini-4-hydrogen' },
+    textConfig: { provider: 'google-genai', model: 'gemini-helium' },
     inputHash: metadata('input', 'jpg').sha256,
     visualGuide: 'Watercolor kingfisher blue.',
     natives: {},

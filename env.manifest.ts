@@ -246,10 +246,17 @@ export const envManifest: EnvVarDescriptor[] = [
     source: 'secret-manager',
   },
   {
+    name: 'GOOGLE_GENAI_THINKING_LEVEL',
+    required: false,
+    scopes: ['dev', 'runtime', 'prod'],
+    default: 'high',
+    source: 'substitution',
+  },
+  {
     name: 'GOOGLE_GENAI_MODEL',
     required: false,
     scopes: ['dev', 'runtime', 'prod'],
-    default: 'gemini-4-hydrogen',
+    default: 'gemini-helium',
     source: 'substitution',
   },
   {
@@ -258,7 +265,7 @@ export const envManifest: EnvVarDescriptor[] = [
     scopes: ['dev', 'runtime', 'prod'],
     default: 'v1beta',
     source: 'inline',
-    note: 'Google GenAI Developer API version for Hydrogen text generation.',
+    note: 'Google GenAI Developer API version for Helium text generation.',
   },
   {
     name: 'STORY_TEXT_GENERATION_MODE',
@@ -290,7 +297,7 @@ export const envManifest: EnvVarDescriptor[] = [
     scopes: ['dev', 'runtime', 'prod'],
     default: '262144',
     source: 'inline',
-    note: 'Requested Hydrogen output budget for a whole story.',
+    note: 'Requested Helium output budget for a whole story.',
   },
   {
     name: 'STORY_CHAPTER_MAX_OUTPUT_TOKENS',
@@ -298,7 +305,7 @@ export const envManifest: EnvVarDescriptor[] = [
     scopes: ['dev', 'runtime', 'prod'],
     default: '131072',
     source: 'inline',
-    note: 'Requested Hydrogen output budget for a sequential chapter.',
+    note: 'Requested Helium output budget for a sequential chapter.',
   },
   {
     name: 'GOOGLE_GENAI_IMAGE_MODEL',

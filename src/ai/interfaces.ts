@@ -62,7 +62,7 @@ export interface TextGenerationOptions {
   /** Omit input/output content from provider logs and persisted token telemetry. */
   privateContent?: boolean;
   maxTokens?: number;
-  /** Provider-specific sampling control. Used by OpenAI; never sent to Hydrogen. */
+  /** Provider-specific sampling control. Used by OpenAI; never sent to Helium. */
   temperature?: number;
   stopSequences?: string[];
   model?: string;
@@ -70,9 +70,9 @@ export interface TextGenerationOptions {
   jsonSchema?: object; // JSON schema for structured output
   mediaParts?: Array<{ mimeType: string; data: Buffer | string }>; // Optional media attachments for multimodal
   usageObserver?: (usage: TextGenerationUsage) => void; // Optional callback for provider usage metadata
-  // Hydrogen options
-  thinkingLevel?: 'low' | 'medium' | 'high' | 'xhigh'; // Hydrogen reasoning depth
-  mediaResolution?: 'low' | 'medium' | 'high'; // Controls multimodal token allocation (Hydrogen)
+  // Helium options
+  thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'; // Helium reasoning depth
+  mediaResolution?: 'low' | 'medium' | 'high'; // Controls multimodal token allocation (Helium)
   systemInstruction?: string | undefined; // Optional system instruction for the request (when not using stateful context)
   googleSearchGrounding?: boolean; // Enable Google Search grounding for real-time information
 }

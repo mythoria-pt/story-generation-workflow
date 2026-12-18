@@ -79,7 +79,7 @@ const envSchema = z.object({
   PREMIUM_IMAGE_QUALITY: z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'auto']).default('max'),
   PREMIUM_IMAGE_SPREAD_SIZE: z.string().default('3840x1952'),
   PREMIUM_IMAGE_SQUARE_SIZE: z.string().default('1536x1536'),
-  PREMIUM_TEXT_MODEL: z.enum(['gemini-4-neon', 'gemini-4-hydrogen']).default('gemini-4-neon'),
+  PREMIUM_TEXT_MODEL: z.enum(['gemini-4-neon', 'gemini-helium']).default('gemini-4-neon'),
   IMAGE_GENERATION_MODEL: z.string().optional(),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).optional().default('info'),
   DEBUG_AI_FULL_PROMPTS: z.string().optional().default('false'),
@@ -139,7 +139,10 @@ const envSchema = z.object({
   STORY_WHOLE_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(65537).max(1048576).default(262144),
   STORY_CHAPTER_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(65537).max(1048576).default(131072),
 
-  GOOGLE_GENAI_MODEL: z.literal('gemini-4-hydrogen').default('gemini-4-hydrogen'),
+  GOOGLE_GENAI_THINKING_LEVEL: z
+    .enum(['minimal', 'low', 'medium', 'high', 'xhigh'])
+    .default('high'),
+  GOOGLE_GENAI_MODEL: z.literal('gemini-helium').default('gemini-helium'),
   GOOGLE_GENAI_IMAGE_MODEL: z.string().optional().default('gemini-nano-banana-3'),
   /** If set to "true", use Vertex instead of API key (advanced). */
   GOOGLE_GENAI_USE_VERTEX: z.string().optional(),
@@ -159,7 +162,7 @@ const envSchema = z.object({
   // Gemini TTS only; defaults off.
   TTS_EXPRESSIVE_DIRECTION_ENABLED: booleanFlagSchema,
   // Optional Gemini text model for narration direction; defaults to GOOGLE_GENAI_MODEL.
-  TTS_DIRECTION_MODEL: z.literal('gemini-4-hydrogen').optional(),
+  TTS_DIRECTION_MODEL: z.literal('gemini-helium').optional(),
 
   // Background Music Configuration
   // Controls whether background music is mixed with narration audio

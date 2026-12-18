@@ -207,7 +207,7 @@ export class TokenUsageTrackingService {
    *                 (historic records only)
    * GPT-6.x requests above 272K input tokens use the long-context surcharge (2x in, 1.5x out).
    * Unknown Google TTS models fall back to gemini-3.8-flash-tts rates, never text rates.
-   * Other unknown Google models fall back to Hydrogen rates (warned once per model);
+   * Other unknown Google models fall back to Helium rates (warned once per model);
    * unknown OpenAI models cost 0 (warned once per model).
    *
    * Sources:

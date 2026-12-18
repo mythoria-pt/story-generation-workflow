@@ -79,7 +79,7 @@ const segment = (text: string, finishReason = 'STOP', continuationToken?: string
   continuationToken,
   usage: { inputTokens: 100, outputTokens: 40, thinkingTokens: 10, cachedInputTokens: 20 },
 });
-describe('durable Hydrogen story generation', () => {
+describe('durable Helium story generation', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     state = undefined;
@@ -126,7 +126,7 @@ describe('durable Hydrogen story generation', () => {
     });
     mockQuery.mockResolvedValue({ rows: [{ locked: true }] });
     mockPrepare.mockImplementation(async (prompt: string, options: any) => ({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: options,
     }));
@@ -137,6 +137,12 @@ describe('durable Hydrogen story generation', () => {
       version: 1,
     }));
     mockUsage.mockResolvedValue(undefined);
+  });
+  it('keeps pre-Helium checkpoints on Hydrogen', async () => {
+    const service = new StoryTextService();
+    expect(await service.plan('run')).toMatchObject({ model: 'gemini-helium' });
+    delete state.model;
+    expect(await service.plan('run')).toMatchObject({ model: 'gemini-4-hydrogen' });
   });
   it('generates all chapters once and returns idempotent persisted receipts', async () => {
     const first = await new StoryTextService().advance('run', 1);

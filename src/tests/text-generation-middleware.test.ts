@@ -75,14 +75,14 @@ describe('TextGenerationMiddleware', () => {
     const base = {
       complete: jest.fn(async (_prompt: string, options: any) => {
         options.usageObserver({
-          model: 'gemini-4-hydrogen',
+          model: 'gemini-helium',
           inputTokens: 100,
           outputTokens: 30,
           cachedInputTokens: 20,
           thinkingTokens: 10,
         });
         options.usageObserver({
-          model: 'gemini-4-hydrogen',
+          model: 'gemini-helium',
           inputTokens: 150,
           outputTokens: 40,
           cachedInputTokens: 80,
@@ -100,7 +100,7 @@ describe('TextGenerationMiddleware', () => {
     await new Promise<void>((resolve) => globalThis.setImmediate(resolve));
     expect(mockRecordUsage).toHaveBeenCalledWith(
       expect.objectContaining({
-        aiModel: 'gemini-4-hydrogen',
+        aiModel: 'gemini-helium',
         inputTokens: 250,
         outputTokens: 70,
         cachedInputTokens: 100,

@@ -18,7 +18,7 @@ On explicit Story Whisperer cancellation, the gateway closes Gemini immediately 
 
 ## Text model
 
-The Story Whisperer interview, readiness assessment, and seed condensation use `gemini-4-hydrogen` with low thinking. The outline created from the interview uses the same model with high thinking. Both local development and the deployed workflow select the model in code. The workflow uses its existing `GOOGLE_GENAI_API_KEY` binding. The live gateway uses BIOGRAPHER_LIVE_MODEL for voice conversations and the API uses it for dictation.
+The Story Whisperer interview, readiness assessment, and seed condensation use `gemini-helium` with low thinking. The outline created from the interview uses the same model with high thinking. Both local development and the deployed workflow select the model in code. The workflow uses its existing `GOOGLE_GENAI_API_KEY` binding. The live gateway uses BIOGRAPHER_LIVE_MODEL for voice conversations and the API uses it for dictation.
 
 Story Whisperer shares its interview instructions across text and live audio. Start with one direct question on the most consequential missing character, setting or plot detail. Move to another area once a topic has supplied a useful detail, unless the author wants to stay there. Ground pivots in facts supplied or adopted by the author. In European Portuguese, new questions and hints address the person as “tu”, including when resuming a chat with older formal replies. The book’s narrative point of view remains a separate editorial choice.
 

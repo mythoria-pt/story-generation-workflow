@@ -11,7 +11,7 @@ import {
 } from '@/services/premium-book-ai.js';
 
 const scope = { storyId: 'story', ownerId: 'owner', revision: 'revision' };
-const config = { provider: 'google-genai' as const, model: 'gemini-4-hydrogen' };
+const config = { provider: 'google-genai' as const, model: 'gemini-helium' };
 const passed = {
   noLettering: true,
   safeComposition: true,

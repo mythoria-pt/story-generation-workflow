@@ -1,12 +1,13 @@
-/** Default request ceilings. Hydrogen long-decode budgets are configured per story operation. */
+/** Default request ceilings. Helium long-decode budgets are configured per story operation. */
 
 interface ModelLimits {
   maxOutputTokens: number; // per single response candidate
 }
 
-// Request defaults; the Hydrogen adapter separately enforces its unified context limit.
+// Request defaults; the Helium adapter separately enforces its unified context limit.
 const LIMITS: Record<string, ModelLimits> = {
   'gemini-4-hydrogen': { maxOutputTokens: 65536 },
+  'gemini-helium': { maxOutputTokens: 65536 },
   'gemini-4-neon': { maxOutputTokens: 65536 },
   // Image preview model still returns textual prompt refinements / JSON; use same cap
   'gemini-2.5-flash-image-preview': { maxOutputTokens: 32768 },

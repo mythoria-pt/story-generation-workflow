@@ -76,7 +76,7 @@ describe('premium book generation contract', () => {
       await expect(
         reviewPremiumImage(
           { storyId: book.storyId, ownerId: book.ownerId, revision: book.revision },
-          { provider: 'google-genai', model: 'gemini-4-hydrogen' },
+          { provider: 'google-genai', model: 'gemini-helium' },
           'spread-3',
           picture,
           'Aguarela.',

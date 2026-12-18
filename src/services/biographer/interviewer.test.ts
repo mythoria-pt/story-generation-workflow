@@ -135,7 +135,7 @@ describe('Story Whisperer', () => {
       { allowFallback: false },
     );
     expect(mockComplete.mock.calls[0][1]).toMatchObject({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
       privateContent: true,
       thinkingLevel: 'low',
     });
@@ -324,7 +324,7 @@ describe('Story Whisperer', () => {
       { allowFallback: false },
     );
     expect(mockComplete.mock.calls[0][1]).toMatchObject({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
       privateContent: true,
       thinkingLevel: 'low',
     });

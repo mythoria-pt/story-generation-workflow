@@ -45,7 +45,7 @@ export class AIGateway {
         }
         return new GoogleGenAITextService({
           apiKey: this.config.credentials.googleGenAIApiKey,
-          model: this.config.credentials.googleGenAIModel || 'gemini-4-hydrogen',
+          model: this.config.credentials.googleGenAIModel || 'gemini-helium',
         });
 
       default:
