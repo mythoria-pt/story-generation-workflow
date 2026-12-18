@@ -1,3 +1,4 @@
+import { HandledDeadline } from '@/ai/deadline.js';
 import {
   GoogleGenAI,
   MediaResolution,
@@ -243,14 +244,15 @@ export class GoogleGenAITextService implements ITextGenerationService {
         finishReason?: string;
       };
       if (failure.usage) options.usageObserver?.(failure.usage);
-      logger.error('Google text generation failed', {
-        provider: 'google-genai',
-        model: this.model,
-        contextId: options.contextId,
-        code: failure.code,
-        status: failure.status,
-        finishReason: failure.finishReason,
-      });
+      if (!(options.signal?.reason instanceof HandledDeadline))
+        logger.error('Google text generation failed', {
+          provider: 'google-genai',
+          model: this.model,
+          contextId: options.contextId,
+          code: failure.code,
+          status: failure.status,
+          finishReason: failure.finishReason,
+        });
       if (options.privateContent)
         throw Object.assign(new Error('Private text generation failed'), {
           code: failure.code,

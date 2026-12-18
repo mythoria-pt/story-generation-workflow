@@ -3,6 +3,7 @@
  * Intercepts AI calls and adds token usage tracking without modifying existing services
  */
 
+import { HandledDeadline } from '@/ai/deadline.js';
 import {
   ITextGenerationService,
   IImageGenerationService,
@@ -147,10 +148,11 @@ export class TextGenerationMiddleware implements ITextGenerationService {
         });
       }
       if (options?.privateContent) {
-        logger.error('Private text generation failed with token tracking', {
-          context: this.context,
-          promptLength: prompt.length,
-        });
+        if (!(options.signal?.reason instanceof HandledDeadline))
+          logger.error('Private text generation failed with token tracking', {
+            context: this.context,
+            promptLength: prompt.length,
+          });
         throw error;
       }
       const anyErr: any = error as any;

@@ -1,3 +1,4 @@
+import { HandledDeadline } from '@/ai/deadline.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { getAIGatewayWithTokenTracking } from '@/ai/gateway-with-tracking.js';
@@ -57,7 +58,7 @@ export async function inspectWordlessArt(
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           reject(new IllustrationReviewError('ILLUSTRATION_REVIEW_UNAVAILABLE'));
-          controller.abort();
+          controller.abort(new HandledDeadline('Illustration review timeout'));
         }, deadlineMs);
       });
       const result = await Promise.race([
@@ -78,7 +79,16 @@ export async function inspectWordlessArt(
         timeout,
       ]);
       const verdict = review.parse(JSON.parse(result));
-      if (attempt === 2) logger.info('Illustration review recovered on retry', logFields());
+      if (attempt === 2)
+        logger.info('Illustration review recovered on retry', {
+          ...logFields(),
+          outcome:
+            verdict.readableWriting ||
+            verdict.titleLikeLettering ||
+            (slot === 'chapter' && verdict.coverLayout)
+              ? 'rejected'
+              : 'approved',
+        });
       return verdict;
     } catch (error) {
       const reason = controller.signal.aborted
@@ -90,7 +100,9 @@ export async function inspectWordlessArt(
             : 'provider_error';
       const retry =
         attempt === 1 && (reason === 'timeout' || reason === 'transient_provider_error');
-      logger.warn('Illustration review attempt failed', { ...logFields(), reason, retry });
+      if (retry)
+        logger.warn('Illustration review attempt failed', { ...logFields(), reason, retry });
+      else logger.error('Illustration review unavailable', { ...logFields(), reason, retry });
       if (retry) return inspect(2);
       throw new IllustrationReviewError('ILLUSTRATION_REVIEW_UNAVAILABLE');
     } finally {

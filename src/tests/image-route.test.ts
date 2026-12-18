@@ -182,6 +182,10 @@ describe('/ai/image request diagnostics', () => {
       expect(mockGenerate).toHaveBeenCalledTimes(1);
       expect(mockReview).toHaveBeenCalledTimes(2);
       expect(mockReview.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(logger.info).toHaveBeenCalledWith(
+        'Illustration review recovered on retry',
+        expect.objectContaining({ attempt: 2, outcome: 'approved' }),
+      );
       expect(mockReview.mock.calls[1][1].mediaParts[0].data).toBe(image);
       expect(mockUploadFile).toHaveBeenCalledTimes(1);
       expect(logger.warn).toHaveBeenCalledWith(
@@ -199,6 +203,10 @@ describe('/ai/image request diagnostics', () => {
     const response = await request(app).post('/ai/image').send(body);
     expect(response.status).toBe(503);
     expect(response.body.code).toBe('ILLUSTRATION_REVIEW_UNAVAILABLE');
+    expect(logger.error).toHaveBeenCalledWith(
+      'Illustration review unavailable',
+      expect.objectContaining({ attempt: 2, retry: false }),
+    );
     expect(mockReview).toHaveBeenCalledTimes(2);
     expect(mockUploadFile).not.toHaveBeenCalled();
   });
