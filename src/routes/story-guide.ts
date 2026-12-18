@@ -11,6 +11,7 @@ storyGuideRouter.post('/text/story-guide', async (req, res) => {
     res.status(400).json({ error: 'Invalid story guide request' });
     return;
   }
+  const started = performance.now();
   const controller = new AbortController();
   const abort = () => {
     if (!res.writableEnded) controller.abort();
@@ -25,7 +26,13 @@ storyGuideRouter.post('/text/story-guide', async (req, res) => {
         : error instanceof StoryGuideTimeoutError
           ? 504
           : 502;
-    logger.warn('Story guide request unavailable', { status, revision: parsed.data.revision });
+    if (controller.signal.aborted) return;
+    logger.warn('Story guide request unavailable', {
+      status,
+      revision: parsed.data.revision,
+      reason: status === 504 ? 'timeout' : status === 429 ? 'quota' : 'generation_failed',
+      elapsedMs: Math.round(performance.now() - started),
+    });
     if (!res.destroyed) res.status(status).json({ error: 'Story guide unavailable' });
   } finally {
     res.off('close', abort);

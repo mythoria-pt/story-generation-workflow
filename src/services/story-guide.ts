@@ -1,3 +1,4 @@
+import { HandledDeadline } from '@/ai/deadline.js';
 import { z } from 'zod';
 import { getAIGatewayWithTokenTracking } from '@/ai/gateway-with-tracking.js';
 import {
@@ -13,9 +14,10 @@ export class StoryGuideTimeoutError extends Error {}
 export async function generateStoryGuideQuestion(input: StoryGuideRequest, signal?: AbortSignal) {
   await consumeStoryGuideQuota(input.authorId, input.guideSessionId);
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  const abort = () => controller.abort(new HandledDeadline('Guide client disconnected'));
   signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) controller.abort();
+  if (signal?.aborted) abort();
+  controller.signal.throwIfAborted();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const template = {
@@ -81,15 +83,19 @@ export async function generateStoryGuideQuestion(input: StoryGuideRequest, signa
       systemInstruction,
       jsonSchema: z.toJSONSchema(output),
       maxTokens: 1600,
-      thinkingLevel: 'low',
+      thinkingLevel:
+        (process.env.TEXT_PROVIDER ?? 'google-genai') === 'google-genai' &&
+        (process.env.GOOGLE_GENAI_MODEL ?? 'gemini-helium') === 'gemini-helium'
+          ? 'minimal'
+          : 'low',
       signal: controller.signal,
       privateContent: true,
     });
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        controller.abort();
         reject(new StoryGuideTimeoutError('Story guide timed out'));
-      }, 10000);
+        controller.abort(new HandledDeadline('Story guide timeout'));
+      }, 6000);
     });
     const parsed = guideOutputSchema.parse(JSON.parse(await Promise.race([work, deadline])));
     if (

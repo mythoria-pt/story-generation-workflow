@@ -1,3 +1,4 @@
+import { HandledDeadline } from '@/ai/deadline.js';
 import { generateStoryGuideQuestion, StoryGuideTimeoutError } from '@/services/story-guide.js';
 import {
   storyGuideRequestSchema,
@@ -45,7 +46,11 @@ describe('story guide', () => {
       question,
     });
     const options = mockComplete.mock.calls[0][1];
-    expect(options).toMatchObject({ privateContent: true, maxTokens: 1600, thinkingLevel: 'low' });
+    expect(options).toMatchObject({
+      privateContent: true,
+      maxTokens: 1600,
+      thinkingLevel: 'minimal',
+    });
     expect(options.jsonSchema).toBeDefined();
     expect(options.contextId).toBeUndefined();
     expect(consumeStoryGuideQuota).toHaveBeenCalledWith(input.authorId, input.guideSessionId);
@@ -91,9 +96,11 @@ describe('story guide', () => {
     mockComplete.mockImplementation(() => new Promise(() => {}));
     const pending = generateStoryGuideQuestion(storyGuideRequestSchema.parse(input));
     const rejection = expect(pending).rejects.toBeInstanceOf(StoryGuideTimeoutError);
-    await jest.advanceTimersByTimeAsync(10000);
+    await jest.advanceTimersByTimeAsync(5999);
+    expect(mockComplete.mock.calls[0][1].signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
     await rejection;
-    expect(mockComplete.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(mockComplete.mock.calls[0][1].signal.reason).toBeInstanceOf(HandledDeadline);
   });
   it('includes an edited premise as bounded untrusted input without changing the recipe', async () => {
     const parsed = storyGuideRequestSchema.parse({ ...input, premise: '  A forest expedition  ' });
