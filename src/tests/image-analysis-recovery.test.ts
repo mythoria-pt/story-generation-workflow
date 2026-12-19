@@ -78,8 +78,9 @@ it('retries truncated image analysis with a larger budget and persists the compl
     recoverableImageAnalysis('author/inputs/crowded.jpg', 'en-US', { privateContent: true }),
   ).resolves.toEqual(metadata);
   expect(complete).toHaveBeenCalledTimes(2);
-  expect(complete.mock.calls.map(([, options]) => options.maxTokens)).toEqual([4096, 8192]);
+  expect(complete.mock.calls.map(([, options]) => options.maxTokens)).toEqual([8192, 16384]);
   expect(complete.mock.calls[1][1]).toMatchObject({
+    thinkingLevel: 'medium',
     signal: complete.mock.calls[0][1].signal,
     privateContent: true,
   });

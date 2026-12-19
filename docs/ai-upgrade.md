@@ -50,3 +50,5 @@ Use the standard USD rates per million tokens from [image pricing](https://ai.go
 4. For rollback use `_BIOGRAPHER_LIVE_MODEL=gemini-3.8-live` in both builds or `_GOOGLE_GENAI_IMAGE_MODEL=gemini-nano-banana-2.1` for standard images. Drain active checkpoints before reverting the prompt code. Roll back gateway, WebApp then API if reverting the relay. Preserve API keys and historical usage rows.
 
 Illustration review owns its deadline logs. A retry warning is followed by a recovered verdict (approved or rejected) or a terminal error. The same image is checked for 30 seconds then up to 20 seconds, with no unchecked fallback.
+
+Input photo analysis uses medium Helium thinking and high image resolution. The 8192-token budget may expand to 16384 once when at least 15 seconds remain in the shared 50-second deadline.

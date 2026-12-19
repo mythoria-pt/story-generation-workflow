@@ -9,6 +9,7 @@
  * Provider is chosen via IMAGE_ANALYZER_PROVIDER -> IMAGE_PROVIDER -> google-genai.
  */
 
+import { HandledDeadline } from '@/ai/deadline.js';
 import { getStorageService } from '@/services/storage-singleton.js';
 import { getAIGatewayWithTokenTracking } from '@/ai/gateway-with-tracking.js';
 import type { TextGenerationUsage } from '@/ai/interfaces.js';
@@ -70,8 +71,8 @@ function providerError(error: unknown): ImageAnalysisError {
 }
 
 const ANALYSIS_TIMEOUT_MS = 50000; // 50s, matching the character-photo analysis budget
-const ANALYSIS_TOKEN_BUDGET = 4096;
-const EXPANDED_ANALYSIS_TOKEN_BUDGET = 8192;
+const ANALYSIS_TOKEN_BUDGET = 8192;
+const EXPANDED_ANALYSIS_TOKEN_BUDGET = 16384;
 const MIN_ANALYSIS_RETRY_TIME_MS = 15000;
 
 export interface DetectedCharacter {
@@ -177,7 +178,7 @@ export async function analyzeInputImage(
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       reject(new ImageAnalysisError('timeout'));
-      controller.abort();
+      controller.abort(new HandledDeadline('Image analysis timeout'));
     }, ANALYSIS_TIMEOUT_MS);
   });
 
@@ -200,8 +201,11 @@ export async function analyzeInputImage(
           mediaParts: [{ mimeType, data: buffer }],
           jsonSchema: schema,
           maxTokens,
-          // High thinking keeps the character bounding boxes tight.
-          thinkingLevel: 'high',
+          // Leave room for structured metadata alongside Helium reasoning.
+          thinkingLevel:
+            (process.env.GOOGLE_GENAI_MODEL || 'gemini-helium') === 'gemini-helium'
+              ? 'medium'
+              : 'high',
           mediaResolution: 'high',
           systemInstruction,
           signal: controller.signal,
@@ -212,7 +216,10 @@ export async function analyzeInputImage(
         }),
         timeoutPromise,
       ]);
-      if (attempt > 1) logger.info('Image analysis inference recovered', logFields());
+      logger.info(
+        attempt > 1 ? 'Image analysis inference recovered' : 'Image analysis inference completed',
+        logFields(),
+      );
       return raw;
     } catch (error) {
       const failure = error as { code?: string; finishReason?: string } | null;
